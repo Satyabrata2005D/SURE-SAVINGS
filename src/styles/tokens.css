@@ -1,0 +1,60 @@
+/* SURE SAVINGS Design System Tokens — Extracted from Reference Video + Swatch Spec */
+:root {
+  /* Multi-script Typography Tokens (English, Bengali, Hindi + tabular monospace) */
+  --font-sans: "Plus Jakarta Sans", "Avenir Next", "SF Pro Display", "Segoe UI", system-ui;
+  --font-bengali: "Noto Sans Bengali", "Kohinoor Bangla", "Bangla Sangam MN", "Vrinda";
+  --font-devanagari: "Noto Sans Devanagari", "Kohinoor Devanagari", "Devanagari Sangam MN", "Mangal";
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+
+  /* Primary Canvas & Surfaces */
+  --ss-bg-off-white: #f7f7f5;
+  --ss-bg-hero-sky: #fcfdfd;
+  --ss-bg-studio: #f4f5f5;
+  --ss-bg-studio-lower: #ecedec;
+  --ss-bg-mist: #cecfce;
+  --ss-bg-sage-wash: #f4fdf6;
+  --ss-bg-pure-white: #ffffff;
+
+  /* Dark Surfaces & Sticky Navigation */
+  --ss-ink-black: #000000;
+  --ss-ink-charcoal: #1e1e1c;
+  --ss-nav-dark-glass: rgba(34, 34, 34, 0.9);
+  --ss-nav-pill-secondary: #414141;
+  --ss-obsidian-shadow: #12120f;
+
+  /* Editorial Text Hierarchy (tuned for WCAG AA >= 4.5:1 on light surfaces) */
+  --ss-ink-display-muted: #b6bab8;
+  --ss-ink-body-muted: #585c58;
+  --ss-ink-label-muted: #686c68;
+
+  /* Authoritative Green Palette (Only Primary Accent Family) */
+  --ss-olive-deep: #292f21;
+  --ss-olive-card-deep: #1d2514;
+  --ss-forest-olive: #485735;
+  --ss-forest-mid: #2f3f30;
+  --ss-moss-green: #75864d;
+  --ss-moss-highlight: #697236;
+  --ss-soft-sage: #a9b77f;
+  --ss-sage-sun: #99ad6a;
+  --ss-cream-sage: #ededd2;
+
+  /* Stone, Wood & Slate-Blue Secondary Accents */
+  --ss-warm-stone: #b7b1a7;
+  --ss-warm-sand: #c5ac87;
+  --ss-champagne-mist: #f6f4ec;
+  --ss-champagne-gold: #c9b991;
+  --ss-driftwood: #887261;
+  --ss-slate-blue: #8c9cb7;
+  --ss-slate-mist: #afb2ba;
+
+  /* Atmospheric Luminance & Cinema Color Shading */
+  --ss-luminous-sky: radial-gradient(ellipse 90% 65% at 50% 0%, #fcfdf9 0%, #f5f7f3 58%, #e9ede6 100%);
+  --ss-emerald-caustic: radial-gradient(circle at 78% 18%, rgba(190, 212, 126, 0.55) 0%, rgba(117, 134, 77, 0.28) 42%, transparent 72%);
+
+  /* Structural Borders & Elevation */
+  --ss-hairline: rgba(30, 30, 28, 0.1);
+  --ss-glass-rim: rgba(255, 255, 255, 0.62);
+  --ss-shadow-float: 0 28px 72px -14px rgba(18, 22, 16, 0.16);
+  --ss-shadow-prism: 0 24px 64px -16px rgba(32, 42, 24, 0.22), 0 2px 12px rgba(255, 255, 255, 0.5) inset;
+  --ss-shadow-card: 0 12px 34px -10px rgba(18, 22, 16, 0.09);
+}
