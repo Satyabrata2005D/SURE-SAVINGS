@@ -10,12 +10,17 @@ import { appendAuditLog } from "@/infrastructure/security/audit";
 import { getIdempotencyKey, handleRouteError } from "@/infrastructure/http/routeHelpers";
 import { beginIdempotentOperation, completeIdempotentOperation } from "@/infrastructure/security/idempotency";
 import { initiateTokenizedKycSession } from "@/integrations/kyc";
-import { normalizePhoneE164, verifyOtpEnvelope } from "@/infrastructure/security/otpEnvelope";
+import { normalizeEmailAddress, normalizeIndianPhoneE164 } from "@/infrastructure/auth/phone";
+import {
+  clearRegistrationProofCookies,
+  consumeEmailRegistrationProofInTx,
+  REG_EMAIL_PROOF_COOKIE,
+} from "@/infrastructure/auth/verificationProofs";
 
 const RegisterSchema = z.object({
   fullLegalName: z.string().min(2).max(120),
-  phone: z.string().regex(/^\+?[0-9\s-]{10,16}$/, "Valid mobile number required").optional(),
-  email: z.string().email().optional().or(z.literal("")),
+  phone: z.string().max(18).optional().or(z.literal("")),
+  email: z.string().email("Valid email address is required"),
   password: z.string().min(8).max(128),
   professionGroup: z.string().max(100).optional(),
   occupation: z.string().max(100).optional(),
@@ -34,7 +39,7 @@ const RegisterSchema = z.object({
       "Profile photo must be PNG, JPEG, or WEBP under 320 KB.",
     )
     .optional(),
-  verifiedPhoneToken: z.string().optional(),
+  verifiedEmailProof: z.string().optional(),
   kycSubmission: z
     .object({
       documentType: z.enum([
@@ -74,7 +79,7 @@ const RegisterSchema = z.object({
     accountProcessing: z.literal(true),
     notifications: z.boolean().default(true),
   }),
-}).refine((d) => Boolean(d.phone || d.email), { message: "Phone or email is required" });
+});
 
 export async function POST(req: NextRequest) {
   try {
@@ -82,13 +87,30 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const input = RegisterSchema.parse(body);
     const idempotencyKey = getIdempotencyKey(req);
-    const normalizedPhone = input.phone
-      ? (() => {
-          const digits = input.phone.replace(/\D/g, "");
-          return input.phone.startsWith("+") ? `+${digits}` : `+91${digits.slice(-10)}`;
-        })()
-      : null;
-    const normalizedEmail = input.email ? input.email.trim().toLowerCase() : null;
+
+    let normalizedPhone: string | null = null;
+    let normalizedEmail: string;
+    try {
+      if (input.phone && input.phone.trim().length > 0) {
+        normalizedPhone = normalizeIndianPhoneE164(input.phone);
+      }
+      normalizedEmail = normalizeEmailAddress(input.email);
+    } catch (err) {
+      return apiError(
+        "INVALID_REQUEST",
+        err instanceof Error ? err.message : "Valid email address and optional Indian (+91) mobile number are required.",
+      );
+    }
+
+    const emailProofToken =
+      input.verifiedEmailProof?.trim() || req.cookies.get(REG_EMAIL_PROOF_COOKIE)?.value || "";
+
+    if (!emailProofToken) {
+      return apiError(
+        "VERIFICATION_INCOMPLETE",
+        "Verify your email address with the 6-digit Email OTP before creating your account.",
+      );
+    }
 
     // Pre-validate tokenized KYC input before inserting anything (UIDAI Q-06 guard)
     const kycSession = input.kycSubmission
@@ -99,20 +121,13 @@ export async function POST(req: NextRequest) {
         })
       : null;
 
-    // Verify REG-04 phone OTP token if supplied
-    let phoneVerified = false;
-    if (normalizedPhone && input.verifiedPhoneToken) {
-      const otpCheck = verifyOtpEnvelope(input.verifiedPhoneToken, "REGISTER_VERIFIED");
-      if (otpCheck.ok && otpCheck.payload.phone === normalizedPhone) {
-        phoneVerified = true;
-      }
-    }
-
     const passwordHash = await hashPassword(input.password);
+
+    const actorRef = normalizedPhone ?? normalizedEmail;
 
     const outcome = await withSystemContext(async (tx) => {
       const idem = await beginIdempotentOperation(tx, {
-        actorReference: normalizedPhone ?? normalizedEmail ?? "public",
+        actorReference: actorRef,
         operationName: "AUTH_REGISTER",
         idempotencyKey,
         requestBody: body,
@@ -121,21 +136,45 @@ export async function POST(req: NextRequest) {
       if (idem.hit) return { cached: idem.responseBody };
 
       if (normalizedPhone) {
-        const dup = await tx.query(`SELECT id FROM users WHERE phone_e164 = $1`, [normalizedPhone]);
-        if (dup.rows.length > 0) return { errorCode: "PHONE_EXISTS" as const };
+        const dupPhone = await tx.query(`SELECT id FROM users WHERE phone_e164 = $1 AND archived_at IS NULL`, [
+          normalizedPhone,
+        ]);
+        if (dupPhone.rows.length > 0) return { errorCode: "PHONE_EXISTS" as const };
       }
-      if (normalizedEmail) {
-        const dup = await tx.query(`SELECT id FROM users WHERE email = $1`, [normalizedEmail]);
-        if (dup.rows.length > 0) return { errorCode: "EMAIL_EXISTS" as const };
+
+      const dupEmail = await tx.query(`SELECT id FROM users WHERE email = $1 AND archived_at IS NULL`, [
+        normalizedEmail,
+      ]);
+      if (dupEmail.rows.length > 0) return { errorCode: "EMAIL_EXISTS" as const };
+
+      const proofs = await consumeEmailRegistrationProofInTx(tx, {
+        normalizedEmail,
+        emailProofToken,
+      });
+      if (!proofs.ok) {
+        return { proofError: proofs };
       }
 
       const uRes = await tx.query<{ id: string; customer_code: string }>(
-        `INSERT INTO users (phone_e164, email, password_hash, status, phone_verified_at)
-         VALUES ($1, $2, $3, 'ACTIVE', CASE WHEN $4 THEN now() ELSE NULL END)
+        `INSERT INTO users (
+           phone_e164, email, password_hash, status,
+           phone_verified_at, email_verified_at,
+           phone_verification_status, email_verification_provider
+         ) VALUES ($1, $2, $3, 'ACTIVE', NULL, $4, 'UNVERIFIED', 'BACKEND_EMAIL_OTP')
          RETURNING id, customer_code`,
-        [normalizedPhone, normalizedEmail, passwordHash, phoneVerified],
+        [
+          normalizedPhone,
+          normalizedEmail,
+          passwordHash,
+          proofs.emailVerifiedAt,
+        ],
       );
       const user = uRes.rows[0];
+
+      await tx.query(
+        `UPDATE verification_proofs SET user_id = $1 WHERE id = $2`,
+        [user.id, proofs.consumedProofId],
+      );
 
       await tx.query(
         `INSERT INTO user_profiles (
@@ -260,18 +299,23 @@ export async function POST(req: NextRequest) {
         resourceType: "USER",
         resourceId: user.id,
         customerId: user.id,
-        newState: { customerCode: user.customer_code, preferredLanguage: input.preferredLanguage },
+        newState: {
+          customerCode: user.customer_code,
+          preferredLanguage: input.preferredLanguage,
+          emailVerificationProvider: "BACKEND_EMAIL_OTP",
+        },
       });
 
       const payload = {
         userId: user.id,
         customerCode: user.customer_code,
+        emailVerified: true,
         nextStep: input.initialPlan ? "DASHBOARD" : "ONBOARDING",
         onboardingStep: input.initialPlan ? 11 : kycSession ? 3 : 2,
         onboardingCompleted: Boolean(input.initialPlan),
       };
       await completeIdempotentOperation(tx, {
-        actorReference: normalizedPhone ?? input.email ?? "public",
+        actorReference: actorRef,
         operationName: "AUTH_REGISTER",
         idempotencyKey,
         responseStatus: 201,
@@ -284,13 +328,15 @@ export async function POST(req: NextRequest) {
     if ("conflict" in outcome) {
       return apiError("IDEMPOTENCY_CONFLICT", "Idempotency key reused with different payload.");
     }
+    if ("proofError" in outcome && outcome.proofError) {
+      return apiError(outcome.proofError.code, outcome.proofError.message);
+    }
     if ("errorCode" in outcome && outcome.errorCode) {
-      return apiError(
-        outcome.errorCode,
+      const conflictMsg =
         outcome.errorCode === "PHONE_EXISTS"
-          ? "Phone number is already registered."
-          : "Email address is already registered.",
-      );
+          ? "This mobile number is already linked to another SURE SAVINGS account."
+          : "This email ID is already taken. You need to sign in — you do not need to sign up.";
+      return apiError(outcome.errorCode, conflictMsg);
     }
     if ("cached" in outcome) {
       return apiSuccess(outcome.cached, 200);
@@ -300,6 +346,7 @@ export async function POST(req: NextRequest) {
       userId: outcome.payload.userId,
       userAgent: req.headers.get("user-agent") ?? undefined,
     });
+    await clearRegistrationProofCookies();
 
     return apiSuccess(outcome.payload, 201);
   } catch (err) {

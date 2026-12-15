@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,8 +13,10 @@ import {
   Play,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   Target,
+  Trash2,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -213,6 +216,29 @@ interface GovernancePayload {
   }>;
 }
 
+interface AdminAccountProfile {
+  adminId: string;
+  adminCode: string;
+  displayName: string;
+  email: string;
+  emailImmutable: boolean;
+  phoneE164: string | null;
+  phoneMasked: string;
+  seatNumber: number | null;
+  status: string;
+  roles: string[];
+  emailVerifiedAt: string | null;
+  activatedAt: string | null;
+  profilePhotoDataUrl: string | null;
+  govIdType: string | null;
+  govIdNumberMasked: string | null;
+  portalLoginIdLabel: string;
+  supportingDocType: string | null;
+  supportingDocNumberMasked: string | null;
+  activeSeats: number;
+  maxSeats: number;
+}
+
 type AdminTab =
   | "withdrawals"
   | "customers"
@@ -220,9 +246,11 @@ type AdminTab =
   | "recon"
   | "support"
   | "audit"
-  | "governance";
+  | "governance"
+  | "settings";
 
 export default function AdminDashboardPage() {
+  const router = useRouter();
   const [tab, setTab] = useState<AdminTab>("withdrawals");
   const [searchQ, setSearchQ] = useState("");
   const [selectedCode, setSelectedCode] = useState("SS-0000000001");
@@ -230,6 +258,12 @@ export default function AdminDashboardPage() {
   const [withdrawals, setWithdrawals] = useState<WithdrawalRow[]>([]);
   const [governance, setGovernance] = useState<GovernancePayload | null>(null);
   const [govForbidden, setGovForbidden] = useState(false);
+  const [adminAccount, setAdminAccount] = useState<AdminAccountProfile | null>(null);
+  const [admEditName, setAdmEditName] = useState("");
+  const [admEditPhone, setAdmEditPhone] = useState("");
+  const [deleteConfirmPhrase, setDeleteConfirmPhrase] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
 
   // Governance invite form
@@ -247,17 +281,25 @@ export default function AdminDashboardPage() {
     if (searchQ.trim()) params.set("q", searchQ.trim());
     if (selectedCode) params.set("customerCode", selectedCode);
 
-    const [ovRes, wRes, gRes] = await Promise.all([
+    const [ovRes, wRes, gRes, accRes] = await Promise.all([
       fetch(`/api/v1/admin/overview?${params.toString()}`, { cache: "no-store" }),
       fetch("/api/v1/admin/withdrawals", { cache: "no-store" }),
       fetch("/api/v1/admin/governance", { cache: "no-store" }),
+      fetch("/api/v1/admin/account", { cache: "no-store" }),
     ]);
     const ovJson = await ovRes.json();
     const wJson = await wRes.json();
     const gJson = await gRes.json();
+    const accJson = await accRes.json();
 
     if (ovJson.success) setOverview(ovJson.data);
     if (wJson.success) setWithdrawals(wJson.data.withdrawals);
+    if (accJson.success && accJson.data) {
+      const prof = accJson.data as AdminAccountProfile;
+      setAdminAccount(prof);
+      setAdmEditName((prev) => prev || prof.displayName);
+      setAdmEditPhone((prev) => prev || prof.phoneE164 || "");
+    }
     if (gRes.status === 403) {
       setGovForbidden(true);
       setGovernance(null);
@@ -375,6 +417,11 @@ export default function AdminDashboardPage() {
         label: "Admin 7-Seat Governance",
         badge: `${overview?.kpis.active_admins ?? "4"}/7`,
         icon: UserPlus,
+      },
+      {
+        key: "settings",
+        label: "Account Settings & Delete",
+        icon: Settings,
       },
     ];
 
@@ -652,7 +699,7 @@ export default function AdminDashboardPage() {
                       </div>
                     )}
 
-                    {!["RELEASED", "REJECTED", "CANCELLED"].includes(w.status) && (
+                    {["UNDER_REVIEW", "SLA_ESCALATED"].includes(w.status) && (
                       <div className="flex flex-wrap gap-2 pt-1">
                         <button
                           type="button"
@@ -661,6 +708,18 @@ export default function AdminDashboardPage() {
                         >
                           Sign First Approval
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleWithdrawalDecision(w.id, "REJECT")}
+                          className="rounded-full border border-[#b43c3c]/40 bg-white px-4 py-1.5 text-xs font-medium text-[#8b2828]"
+                        >
+                          Reject Request
+                        </button>
+                      </div>
+                    )}
+
+                    {w.status === "DUAL_APPROVAL_PENDING" && (
+                      <div className="flex flex-wrap gap-2 pt-1">
                         <button
                           type="button"
                           onClick={() => void handleWithdrawalDecision(w.id, "SECOND_APPROVAL")}
@@ -676,6 +735,19 @@ export default function AdminDashboardPage() {
                           Reject Request
                         </button>
                       </div>
+                    )}
+
+                    {w.status === "APPROVED" && (
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-[#e9f5eb] border border-[#485735]/25 px-3 py-1 text-[11px] font-medium text-[#292f21]">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#485735]" aria-hidden="true" />
+                        <span>Both admin approvals complete — unlocked for customer withdrawal</span>
+                      </div>
+                    )}
+
+                    {w.status === "COOLING_OFF" && (
+                      <p className="text-[11px] text-[#686c68]">
+                        Cooling-off window active — request will enter Stage 1 review automatically when cooling completes.
+                      </p>
                     )}
                   </div>
                 ))
@@ -1295,6 +1367,246 @@ export default function AdminDashboardPage() {
                 </div>
               </>
             ) : null}
+          </section>
+        )}
+
+        {/* TAB 8: ADMIN ACCOUNT SETTINGS & PERMANENT ACCOUNT DELETION */}
+        {tab === "settings" && (
+          <section className="rounded-[24px] bg-white border border-[rgba(30,30,28,0.09)] p-6 shadow-[var(--ss-shadow-card)] space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(30,30,28,0.08)] pb-4">
+              <div className="flex items-center gap-3.5">
+                {adminAccount?.profilePhotoDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={adminAccount.profilePhotoDataUrl}
+                    alt={adminAccount.displayName}
+                    className="h-14 w-14 rounded-2xl border border-[#485735]/30 object-cover"
+                  />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#292f21] text-base font-semibold text-[#ededd2]">
+                    {adminAccount?.displayName?.slice(0, 2).toUpperCase() ?? "AD"}
+                  </span>
+                )}
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-semibold text-[#485735]">
+                      {adminAccount?.adminCode ?? "ADM"}
+                    </span>
+                    <span className="rounded-full bg-[#e9f5eb] px-2.5 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                      Seat #{adminAccount?.seatNumber ?? "—"} of {adminAccount?.maxSeats ?? 7}
+                    </span>
+                  </div>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">
+                    {adminAccount?.displayName ?? "Administrator"} — Account Settings
+                  </h2>
+                  <p className="text-xs text-[#585c58]">
+                    Roles: {(adminAccount?.roles ?? []).join(", ") || "Active Governance"}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Verified Identity & Permanent Email Overview */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-[rgba(30,30,28,0.08)] bg-[#f7f7f5] p-5 space-y-3">
+                <h3 className="text-sm font-semibold text-[#1e1e1c]">
+                  Profile &amp; Permanent Email Settings
+                </h3>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label htmlFor="adm-set-email" className="text-xs font-semibold text-[#1e1e1c]">
+                      Registered Admin Email ID
+                    </label>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#e9f5eb] px-2 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                      <Lock className="h-3 w-3" />
+                      Permanent · Cannot Be Changed
+                    </span>
+                  </div>
+                  <input
+                    id="adm-set-email"
+                    type="email"
+                    disabled
+                    value={adminAccount?.email ?? ""}
+                    className="w-full rounded-xl border border-black/10 bg-[#eef1ea] px-3 py-2 text-xs text-[#494e47]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="adm-set-name" className="mb-1 block text-xs font-semibold text-[#1e1e1c]">
+                    Full Name
+                  </label>
+                  <input
+                    id="adm-set-name"
+                    value={admEditName}
+                    onChange={(e) => setAdmEditName(e.target.value)}
+                    className="w-full rounded-xl border border-black/15 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="adm-set-phone" className="mb-1 block text-xs font-semibold text-[#1e1e1c]">
+                    Mobile Number (+91 · Editable &amp; Unique)
+                  </label>
+                  <input
+                    id="adm-set-phone"
+                    value={admEditPhone}
+                    onChange={(e) => setAdmEditPhone(e.target.value)}
+                    placeholder="+91 98XXXXXXXX"
+                    className="w-full rounded-xl border border-black/15 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setFeedback(null);
+                    const res = await fetch("/api/v1/admin/account", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        displayName: admEditName.trim(),
+                        ...(admEditPhone.trim() ? { phone: admEditPhone.trim() } : {}),
+                      }),
+                    });
+                    const json = await res.json();
+                    if (!json.success) {
+                      setFeedback({ kind: "err", msg: json.error?.message || "Update failed." });
+                      return;
+                    }
+                    setFeedback({
+                      kind: "ok",
+                      msg: "Admin profile updated. Registered email remains permanent.",
+                    });
+                    await loadAll();
+                  }}
+                  className="rounded-full bg-[#292f21] px-4 py-2 text-xs font-semibold text-white hover:bg-[#485735]"
+                >
+                  Save Profile Changes
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-[rgba(30,30,28,0.08)] bg-[#f7f7f5] p-5 space-y-3 text-xs">
+                <h3 className="text-sm font-semibold text-[#1e1e1c]">
+                  Verified KYC &amp; Portal Credential Records
+                </h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-xl bg-white p-3 border border-black/[0.06]">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-[#686c68]">
+                      Admin Portal Login ID
+                    </p>
+                    <p className="mt-1 font-mono font-semibold text-[#1e1e1c]">
+                      {adminAccount?.portalLoginIdLabel ?? adminAccount?.adminCode ?? "—"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-3 border border-black/[0.06]">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-[#686c68]">
+                      Registered Phone
+                    </p>
+                    <p className="mt-1 font-mono font-semibold text-[#1e1e1c]">
+                      {adminAccount?.phoneMasked || "Not added"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-3 border border-black/[0.06]">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-[#686c68]">
+                      Government ID ({adminAccount?.govIdType || "Unrecorded"})
+                    </p>
+                    <p className="mt-1 font-mono font-semibold text-[#1e1e1c]">
+                      {adminAccount?.govIdNumberMasked || "Masked / On File"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-3 border border-black/[0.06]">
+                    <p className="text-[10px] uppercase tracking-[0.12em] text-[#686c68]">
+                      Supporting Identification Document
+                    </p>
+                    <p className="mt-1 font-mono font-semibold text-[#1e1e1c]">
+                      {adminAccount?.supportingDocNumberMasked ? "Uploaded & Verified" : "On File"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Danger Zone: Permanently Delete Admin Account */}
+            <div className="rounded-2xl border border-[#b43c3c]/35 bg-[#fff5f5] p-5 space-y-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-5 w-5 shrink-0 text-[#8b2828] mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-semibold text-[#8b2828]">
+                    Permanently Delete Admin Account
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#6b2626]">
+                    Deleting your admin account permanently removes your login credentials, profile, email binding, and revokes active admin sessions. Seat #{adminAccount?.seatNumber ?? "—"} will be immediately freed inside the {adminAccount?.maxSeats ?? 7}-seat governance pool so another administrator can register. Existing immutable SHA-256 audit logs remain intact for regulatory traceability.
+                  </p>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setFeedback(null);
+                  setDeleteBusy(true);
+                  try {
+                    const res = await fetch("/api/v1/admin/account", {
+                      method: "DELETE",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        confirmPhrase: deleteConfirmPhrase.trim(),
+                        password: deletePassword,
+                      }),
+                    });
+                    const json = await res.json();
+                    if (!res.ok || !json.success) {
+                      setFeedback({
+                        kind: "err",
+                        msg: json.error?.message || "Could not permanently delete admin account.",
+                      });
+                      return;
+                    }
+                    router.push("/admin");
+                  } finally {
+                    setDeleteBusy(false);
+                  }
+                }}
+                className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end"
+              >
+                <div>
+                  <label htmlFor="adm-del-phrase" className="mb-1 block text-xs font-semibold text-[#6b2626]">
+                    Type <code className="font-mono">DELETE</code> to confirm
+                  </label>
+                  <input
+                    id="adm-del-phrase"
+                    required
+                    value={deleteConfirmPhrase}
+                    onChange={(e) => setDeleteConfirmPhrase(e.target.value)}
+                    placeholder="DELETE"
+                    className="w-full rounded-xl border border-[#b43c3c]/35 bg-white px-3 py-2 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-del-pass" className="mb-1 block text-xs font-semibold text-[#6b2626]">
+                    Current Vault Password
+                  </label>
+                  <input
+                    id="adm-del-pass"
+                    type="password"
+                    required
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full rounded-xl border border-[#b43c3c]/35 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={deleteBusy || deleteConfirmPhrase.trim() !== "DELETE" || !deletePassword}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full bg-[#8b2828] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#6d1c1c] disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{deleteBusy ? "Deleting Account..." : "Permanently Delete Admin Account"}</span>
+                </button>
+              </form>
+            </div>
           </section>
         )}
       </div>

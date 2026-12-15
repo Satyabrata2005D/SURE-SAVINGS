@@ -101,6 +101,10 @@ async function applyMigrations(exec: DbExecutor): Promise<void> {
     "001_initial_schema.sql",
     "002_triggers_and_rls.sql",
     "003_user_driven_onboarding_and_periods.sql",
+    "004_firebase_phone_and_email_otp.sql",
+    "005_zero_cost_phone_verification_status.sql",
+    "006_permanent_email_immutability.sql",
+    "007_admin_self_registration_and_deletion.sql",
   ];
   for (const file of files) {
     const full = path.join(dir, file);

@@ -331,12 +331,12 @@ export async function POST(req: NextRequest) {
         const prof = await tx.query<{ full_legal_name: string }>(`SELECT full_legal_name FROM user_profiles WHERE user_id = $1`, [c.user_id]);
         await tx.query(
           `UPDATE identity_verifications
-           SET status = $2,
-               verified_legal_name = CASE WHEN $2 = 'VERIFIED' THEN $3 ELSE verified_legal_name END,
-               verified_at = CASE WHEN $2 = 'VERIFIED' THEN now() ELSE NULL END,
+           SET status = $2::verification_status,
+               verified_legal_name = CASE WHEN $2::TEXT = 'VERIFIED' THEN $3 ELSE verified_legal_name END,
+               verified_at = CASE WHEN $2::TEXT = 'VERIFIED' THEN now() ELSE NULL END,
                reviewed_at = now(),
-               rejection_reason = CASE WHEN $2 = 'REJECTED' THEN $4 ELSE NULL END,
-               correction_instructions = CASE WHEN $2 = 'CORRECTION_REQUIRED' THEN $4 ELSE NULL END,
+               rejection_reason = CASE WHEN $2::TEXT = 'REJECTED' THEN $4 ELSE NULL END,
+               correction_instructions = CASE WHEN $2::TEXT = 'CORRECTION_REQUIRED' THEN $4 ELSE NULL END,
                updated_at = now()
            WHERE id = $1`,
           [input.caseId, input.decision, prof.rows[0]?.full_legal_name ?? null, input.reason],

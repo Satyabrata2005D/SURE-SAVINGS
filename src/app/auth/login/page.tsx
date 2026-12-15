@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -66,6 +66,18 @@ export default function CustomerLoginPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [redirectNoticeEmail, setRedirectNoticeEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const prefillEmail = new URLSearchParams(window.location.search).get("email")?.trim();
+    if (prefillEmail) {
+      setAuthMode("PASSWORD");
+      setIdentifier(prefillEmail);
+      setPassword("");
+      setRedirectNoticeEmail(prefillEmail);
+    }
+  }, []);
 
   async function handleLogin(e: React.FormEvent, overrideEmail?: string) {
     e.preventDefault();
@@ -218,6 +230,13 @@ export default function CustomerLoginPage() {
           <p className="mt-1.5 text-xs leading-relaxed text-[#2e322e]">
             Returning customers sign in using their registered mobile number or email address (REG-10). Customer and admin authentication remain strictly isolated (ADM-01).
           </p>
+
+          {redirectNoticeEmail && (
+            <div className="mt-4 rounded-2xl border border-[#485735]/30 bg-[#f4f9f1] px-4 py-2.5 text-xs text-[#292f21]">
+              <strong>Account found:</strong>{" "}
+              <span className="font-mono">{redirectNoticeEmail}</span> is already registered. Sign in below — you do not need to sign up again.
+            </div>
+          )}
 
           <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-2xl border border-black/10 bg-[#f4f6f1] p-1">
             <button

@@ -27,8 +27,11 @@ interface ProfileState {
   customer_code: string;
   full_legal_name: string;
   legal_name_verified: boolean;
+  email: string | null;
+  phone_e164: string | null;
   phoneMasked: string;
   emailMasked: string;
+  emailLocked?: boolean;
   profile_photo_object_key: string | null;
   profession_group_label: string | null;
   occupation_label: string | null;
@@ -72,7 +75,8 @@ export default function SettingsAndKycPage() {
   const [aaConsents, setAaConsents] = useState<Array<{ id: string; provider_consent_reference: string; status: string }>>([]);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
 
-  // Editable REG-11 fields
+  // Editable REG-11 + Phone fields (Email ID remains permanently immutable)
+  const [phoneInput, setPhoneInput] = useState("");
   const [professionGroup, setProfessionGroup] = useState(PROFESSION_CATEGORIES[0]);
   const [occupation, setOccupation] = useState("");
   const [incomeRange, setIncomeRange] = useState(INCOME_RANGES[2]);
@@ -97,6 +101,7 @@ export default function SettingsAndKycPage() {
     if (pRes.success) {
       const p: ProfileState = pRes.data;
       setProfile(p);
+      setPhoneInput(p.phone_e164 || "");
       setProfessionGroup(p.profession_group_label || PROFESSION_CATEGORIES[0]);
       setOccupation(p.occupation_label || "");
       setIncomeRange(p.income_range_label || INCOME_RANGES[2]);
@@ -121,6 +126,7 @@ export default function SettingsAndKycPage() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        phone: phoneInput.trim() || undefined,
         professionGroupLabel: professionGroup,
         occupationLabel: occupation,
         incomeRangeLabel: incomeRange,
@@ -138,7 +144,7 @@ export default function SettingsAndKycPage() {
     }
     setFeedback({
       kind: "ok",
-      msg: "Updated profile photo, profession background, and income range (REG-11).",
+      msg: "Saved your updated mobile number and profile details. Your registered email ID remains permanent.",
     });
     await loadAll();
   }
@@ -267,20 +273,34 @@ export default function SettingsAndKycPage() {
             <span className="font-mono text-xs text-[#485735]">{profile?.customer_code}</span>
           </div>
 
-          {/* REG-12 Permanently Locked Name */}
-          <div className="mt-4 rounded-2xl border border-[#485735]/20 bg-[#f7f9f5] p-3.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[#585c58]">Registered Legal Name (REG-12)</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#292f21]">
-                <Lock className="h-3 w-3 text-[#485735]" /> Locked Forever
-              </span>
+          {/* REG-12 Permanently Locked Name & Permanent Registered Email ID */}
+          <div className="mt-4 space-y-2.5">
+            <div className="rounded-2xl border border-[#485735]/20 bg-[#f7f9f5] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#585c58]">Registered Legal Name (REG-12)</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                  <Lock className="h-3 w-3 text-[#485735]" /> Locked Forever
+                </span>
+              </div>
+              <p className="mt-1 text-base font-semibold text-[#1e1e1c]">
+                {profile?.full_legal_name || "Loading…"}
+              </p>
             </div>
-            <p className="mt-1 text-base font-semibold text-[#1e1e1c]">
-              {profile?.full_legal_name || "Loading…"}
-            </p>
-            <p className="mt-1 text-[11px] text-[#585c58]">
-              Registered Contacts: {profile?.phoneMasked} · {profile?.emailMasked} (1 account rule REG-13)
-            </p>
+
+            <div className="rounded-2xl border border-[#485735]/20 bg-[#f7f9f5] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[#585c58]">Permanent Email ID (REG-13 · Exclusive)</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3e0] px-2.5 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                  <Lock className="h-3 w-3 text-[#485735]" /> Permanent · Cannot Edit
+                </span>
+              </div>
+              <p className="mt-1 font-mono text-sm font-semibold text-[#1e1e1c]">
+                {profile?.email || profile?.emailMasked || "Loading…"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#585c58]">
+                Verified &amp; permanently locked to this account. No other account can reuse this email ID.
+              </p>
+            </div>
           </div>
 
           <form onSubmit={saveProfileChanges} className="mt-4 space-y-3.5 text-xs">
@@ -308,6 +328,22 @@ export default function SettingsAndKycPage() {
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label htmlFor="upd-phone" className="block font-medium text-[#1e1e1c]">
+                  Mobile Number (+91){" "}
+                  <span className="text-[10.5px] font-normal text-[#585c58]">
+                    (Editable · Exclusive to 1 account)
+                  </span>
+                </label>
+                <input
+                  id="upd-phone"
+                  type="tel"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  placeholder="+919830012345"
+                  className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 font-mono text-xs"
+                />
+              </div>
               <div>
                 <label htmlFor="upd-prof" className="block font-medium">
                   Profession Category (REG-11)

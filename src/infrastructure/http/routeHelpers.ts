@@ -72,6 +72,7 @@ export function handleRouteError(err: unknown) {
   if (msg.includes("NO_CONSENT")) return apiError("NO_CONSENT", msg);
   if (msg.includes("PREVIEW_NOT_APPROVED")) return apiError("PREVIEW_NOT_APPROVED", msg);
   if (msg.includes("UIDAI_POLICY_BLOCK")) return apiError("INVALID_REQUEST", msg);
+  if (msg.includes("EMAIL_IMMUTABLE")) return apiError("FORBIDDEN", msg);
   if (msg.includes("tracking mode cannot")) return apiError("PROVIDER_UNAVAILABLE", msg);
   console.error("[API ERROR]", err);
   return apiError("INTERNAL_ERROR", msg);

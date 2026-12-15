@@ -2,7 +2,20 @@
 
 import React, { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, Pause, Pencil, Play, Plus, RefreshCw, Trash2, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
 import { RiveStatePulseBadge } from "@/components/motion/RiveStatePulseBadge";
 
@@ -17,12 +30,44 @@ interface CategoryRow {
   allocated_amount_paise: string;
 }
 
+interface CalendarDayEntry {
+  entryId: string;
+  categoryId: string;
+  categoryName: string;
+  amountPaise: string;
+  entryType: string;
+  notes: string | null;
+}
+
 interface CalendarDay {
   date: string;
   selfReportedPaise: string;
   verifiedPaise: string;
+  totalPaise?: string;
   dailyTargetReferencePaise: string;
   status: string;
+  entries?: CalendarDayEntry[];
+}
+
+interface CategoryGuidanceRow {
+  categoryId: string;
+  categoryName: string;
+  allocatedPaise: string;
+  savedPaise: string;
+  remainingPaise: string;
+  suggestedDailyPaise: string;
+}
+
+interface CalendarSummary {
+  targetPaise: string;
+  totalSelfReportedPaise: string;
+  totalVerifiedPaise: string;
+  totalSavedPaise: string;
+  remainingPaise: string;
+  remainingDays: number;
+  requiredDailyPaise: string;
+  completed: boolean;
+  progressPercent: number;
 }
 
 interface GoalDetailPayload {
@@ -67,6 +112,8 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
   const { id } = use(params);
   const [detail, setDetail] = useState<GoalDetailPayload | null>(null);
   const [days, setDays] = useState<CalendarDay[]>([]);
+  const [categoryGuidance, setCategoryGuidance] = useState<CategoryGuidanceRow[]>([]);
+  const [calendarSummary, setCalendarSummary] = useState<CalendarSummary | null>(null);
   const [leafDrafts, setLeafDrafts] = useState<Record<string, string>>({});
   const [participants, setParticipants] = useState<
     Array<{ id: string; display_name: string; relationship_label: string | null; notes: string | null }>
@@ -82,12 +129,15 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
   const [newTier, setNewTier] = useState<"ESSENTIAL" | "IMPORTANT" | "DESIRABLE">("ESSENTIAL");
   const [newBillDate, setNewBillDate] = useState("");
 
-  // Calendar entry form
+  // Calendar entry & real monthly calendar state
   const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
   const [entryDate, setEntryDate] = useState(istToday);
+  const [calendarMonth, setCalendarMonth] = useState(() => istToday.slice(0, 7)); // YYYY-MM
   const [entryCatId, setEntryCatId] = useState("");
   const [entryRupees, setEntryRupees] = useState("");
   const [entryNotes, setEntryNotes] = useState("");
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
 
   // Priority Fill & Extend
   const [priorityFillResult, setPriorityFillResult] = useState<
@@ -125,6 +175,8 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
     }
     if (cJson.success) {
       setDays(cJson.data.days ?? []);
+      setCategoryGuidance(cJson.data.categoryGuidance ?? []);
+      setCalendarSummary(cJson.data.summary ?? null);
     }
   }
 
@@ -281,15 +333,18 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
   async function handleLogCalendar(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
+    setCalendarBusy(true);
     try {
       const amountPaise = parseDecimalRupeesToPaise(entryRupees).toString();
+      const isEditing = Boolean(editingEntryId);
       const res = await fetch(`/api/v1/goals/${id}/calendar`, {
-        method: "POST",
+        method: isEditing ? "PATCH" : "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": `CAL-${id}-${entryDate}-${Date.now()}`,
+          ...(isEditing ? {} : { "Idempotency-Key": `CAL-${id}-${entryDate}-${Date.now()}` }),
         },
         body: JSON.stringify({
+          ...(isEditing ? { entryId: editingEntryId } : {}),
           categoryId: entryCatId,
           entryDate,
           amountPaise,
@@ -301,13 +356,44 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
         setFeedback(json.error?.message ?? "Failed to record calendar save.");
         return;
       }
+      setEditingEntryId(null);
+      setEntryRupees("");
       setEntryNotes("");
       setFeedback(
-        `Saved ${formatInrPaise(amountPaise)} (SELF-REPORTED). Updated dynamic daily target: ${formatInrPaise(json.data.requiredDailyPaise)}.`,
+        `${isEditing ? "Updated" : "Saved"} ${formatInrPaise(amountPaise)} for ${entryDate} (Overall saved: ${formatInrPaise(json.data.totalSavedPaise ?? "0")} · Updated daily target: ${formatInrPaise(json.data.requiredDailyPaise)}).`,
       );
       await loadAll();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Invalid amount.");
+    } finally {
+      setCalendarBusy(false);
+    }
+  }
+
+  async function handleClearCalendarEntry(entry: CalendarDayEntry, dateStr: string) {
+    setFeedback(null);
+    setCalendarBusy(true);
+    try {
+      const res = await fetch(`/api/v1/goals/${id}/calendar`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entryId: entry.entryId,
+          categoryId: entry.categoryId,
+          entryDate: dateStr,
+          amountPaise: "0",
+        }),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        setFeedback(json.error?.message ?? "Failed to clear entry.");
+        return;
+      }
+      setEditingEntryId(null);
+      setFeedback(`Removed entry on ${dateStr}. Overall goal progress & daily target recalculated.`);
+      await loadAll();
+    } finally {
+      setCalendarBusy(false);
     }
   }
 
@@ -662,100 +748,492 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
         </div>
       </section>
 
-      {/* Section B: Daily Savings Calendar & Entry Recording */}
-      <section className="rounded-2xl border border-black/10 bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Section B: Original Monthly Daily Savings Calendar & Date-Click Updater */}
+      <section className="rounded-2xl border border-black/10 bg-white p-6 shadow-sm space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold">Daily Savings Calendar (M-10 · Asia/Kolkata)</h2>
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <CalendarIcon className="h-4 w-4 text-[#485735]" aria-hidden="true" />
+              Daily Savings Calendar (M-10 · Asia/Kolkata)
+            </h2>
             <p className="text-xs text-[#585c58]">
-              Manual entries create SELF_REPORTED tracking records only (never verified custody).
+              Click any date on the monthly calendar to log or update how much you saved and for which purpose. Overall progress and daily targets recalculate automatically.
             </p>
           </div>
-          <RiveStatePulseBadge mode="SELF_REPORTED" label="PROVENANCE ENFORCED" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/app/income"
+              className="rounded-full border border-[#485735]/30 bg-[#f4fdf6] px-3 py-1.5 text-[11px] font-semibold text-[#292f21] hover:bg-[#e5f3df]"
+            >
+              Update Income &amp; 70% Rule →
+            </Link>
+            <RiveStatePulseBadge mode="SELF_REPORTED" label="PROVENANCE ENFORCED" />
+          </div>
         </div>
 
+        {/* Live Auto-Calculated Overall Money Progress Banner */}
+        {(() => {
+          const totalTarget = BigInt(calendarSummary?.targetPaise ?? detail.goal.target_amount_paise);
+          const totalSaved =
+            calendarSummary !== null
+              ? BigInt(calendarSummary.totalSavedPaise)
+              : BigInt(detail.metrics.selfReportedPaise) + BigInt(detail.metrics.verifiedPaise);
+          const remaining = totalTarget > totalSaved ? totalTarget - totalSaved : 0n;
+          const pct = totalTarget > 0n ? Math.min(100, Number((totalSaved * 100n) / totalTarget)) : 0;
+          const dailyTargetStr = formatInrPaise(
+            calendarSummary?.requiredDailyPaise ?? detail.metrics.requiredDailyPaise,
+          );
+          const isCompleted = remaining === 0n && totalTarget > 0n;
+
+          return (
+            <div
+              className={`rounded-2xl border p-4 space-y-3 ${
+                isCompleted
+                  ? "border-[#485735] bg-[#eef7ea]"
+                  : "border-black/[0.08] bg-[#f8faf7]"
+              }`}
+            >
+              {isCompleted && (
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#292f21]">
+                  <CheckCircle2 className="h-4 w-4 text-[#485735]" />
+                  <span>Congratulations! You have reached 100% of this goal target ({formatInrPaise(totalTarget.toString())}).</span>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.1em] text-[#686c68]">Overall Goal</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold text-[#1e1e1c]">
+                    {formatInrPaise(totalTarget.toString())}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.1em] text-[#686c68]">Total Saved So Far</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold text-[#292f21]">
+                    {formatInrPaise(totalSaved.toString())} ({pct}%)
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.1em] text-[#686c68]">Remaining Needed</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold text-[#1e1e1c]">
+                    {formatInrPaise(remaining.toString())}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.1em] text-[#686c68]">Required Today / Day</p>
+                  <p className="mt-0.5 font-mono text-sm font-semibold text-[#485735]">
+                    {dailyTargetStr} / day
+                  </p>
+                </div>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/[0.08]">
+                <div
+                  className="h-full rounded-full bg-[#485735] transition-all duration-300"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
+
         {leaves.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-black/15 bg-[#f8faf7] p-4 text-xs text-[#585c58]">
+          <p className="rounded-xl border border-dashed border-black/15 bg-[#f8faf7] p-4 text-xs text-[#585c58]">
             Add at least one category node above before recording daily calendar entries for this goal.
           </p>
         ) : (
-          <form onSubmit={handleLogCalendar} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-5">
-            <select
-              value={entryCatId}
-              onChange={(e) => setEntryCatId(e.target.value)}
-              aria-label="Category for savings entry"
-              className="rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-            >
-              {leaves.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.category_name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="date"
-              value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
-              aria-label="Saving date"
-              className="rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-            />
-            <input
-              type="number"
-              min="1"
-              step="0.01"
-              required
-              value={entryRupees}
-              onChange={(e) => setEntryRupees(e.target.value)}
-              placeholder="₹ Amount"
-              aria-label="Amount saved in rupees"
-              className="rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 font-mono text-xs"
-            />
-            <input
-              value={entryNotes}
-              onChange={(e) => setEntryNotes(e.target.value)}
-              placeholder="Optional note"
-              className="rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-            />
-            <button
-              type="submit"
-              className="rounded-full bg-[#1e1e1c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#292f21]"
-            >
-              Save Daily Entry
-            </button>
-          </form>
-        )}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Left/Main: Original Mon-Sun Monthly Calendar Grid */}
+            <div className="lg:col-span-7 space-y-3">
+              {(() => {
+                const [yearStr, monthStr] = calendarMonth.split("-");
+                const y = Number(yearStr) || Number(istToday.slice(0, 4));
+                const m = (Number(monthStr) || Number(istToday.slice(5, 7))) - 1; // 0-indexed
+                const firstDay = new Date(Date.UTC(y, m, 1));
+                const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+                // Monday=0 .. Sunday=6
+                const startOffset = (firstDay.getUTCDay() + 6) % 7;
+                const monthTitle = new Intl.DateTimeFormat("en-IN", {
+                  month: "long",
+                  year: "numeric",
+                  timeZone: "UTC",
+                }).format(firstDay);
 
-        {/* Calendar Status Grid */}
-        {days.filter((d) => BigInt(d.selfReportedPaise) > 0n || BigInt(d.verifiedPaise) > 0n).length === 0 && (
-          <p className="mt-4 rounded-xl border border-dashed border-black/15 bg-[#f8faf7] p-3 text-xs text-[#585c58]">
-            Your savings calendar will update as you start recording activity.
-          </p>
-        )}
-        <div className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-5 lg:grid-cols-7">
-          {days.slice(0, 35).map((d) => {
-            const bg =
-              d.status === "ABOVE_TARGET"
-                ? "border-[#485735] bg-[#ededd2]"
-                : d.status === "SAVED"
-                  ? "border-[#75864d] bg-[#f4fdf6]"
-                  : d.status === "PARTIALLY_SAVED"
-                    ? "border-[#b7b1a7] bg-[#f9f6ef]"
-                    : d.status === "MISSED"
-                      ? "border-black/10 bg-[#f4f4f2] opacity-75"
-                      : "border-black/10 bg-white";
-            return (
-              <div key={d.date} className={`rounded-xl border p-2.5 text-[11px] ${bg}`}>
-                <div className="flex items-center justify-between font-mono text-[10px] text-[#585c58]">
-                  <span>{d.date.slice(5)}</span>
-                  <span>{d.status.slice(0, 4)}</span>
+                const dayByIso = new Map(days.map((d) => [d.date, d]));
+                const requiredDailyPaise =
+                  calendarSummary?.requiredDailyPaise ?? detail.metrics.requiredDailyPaise;
+
+                const shiftMonth = (delta: number) => {
+                  const next = new Date(Date.UTC(y, m + delta, 1));
+                  setCalendarMonth(next.toISOString().slice(0, 7));
+                };
+
+                const gridCells: Array<{ iso: string | null; dayNum: number | null }> = [];
+                for (let i = 0; i < startOffset; i++) gridCells.push({ iso: null, dayNum: null });
+                for (let d = 1; d <= daysInMonth; d++) {
+                  const iso = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+                  gridCells.push({ iso, dayNum: d });
+                }
+
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/10 bg-[#f8faf7] px-3.5 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          aria-label="Previous month"
+                          onClick={() => shiftMonth(-1)}
+                          className="rounded-lg border border-black/10 bg-white p-1.5 hover:bg-[#ededd2]"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <span className="min-w-[140px] text-center text-sm font-semibold text-[#1e1e1c]">
+                          {monthTitle}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Next month"
+                          onClick={() => shiftMonth(1)}
+                          className="rounded-lg border border-black/10 bg-white p-1.5 hover:bg-[#ededd2]"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarMonth(istToday.slice(0, 7));
+                          setEntryDate(istToday);
+                          setEditingEntryId(null);
+                        }}
+                        className="rounded-full border border-[#485735]/30 bg-white px-3 py-1 text-[11px] font-semibold text-[#292f21] hover:bg-[#f4fdf6]"
+                      >
+                        Today ({istToday.slice(8, 10)}/{istToday.slice(5, 7)})
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-[#686c68]">
+                      {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => (
+                        <div key={w} className="py-1">
+                          {w}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {gridCells.map((cell, idx) => {
+                        if (!cell.iso || !cell.dayNum) {
+                          return (
+                            <div
+                              key={`pad-${idx}`}
+                              className="min-h-[76px] rounded-xl border border-transparent bg-[#fafaf8]"
+                            />
+                          );
+                        }
+                        const iso = cell.iso;
+                        const rec = dayByIso.get(iso);
+                        const inGoalWindow =
+                          iso >= detail.goal.start_date && iso <= detail.goal.end_date;
+                        const isSelected = entryDate === iso;
+                        const isToday = iso === istToday;
+                        const savedPaise = rec
+                          ? BigInt(rec.selfReportedPaise) + BigInt(rec.verifiedPaise)
+                          : 0n;
+                        const firstCat = rec?.entries?.[0]?.categoryName;
+
+                        let tileStyle = "border-black/[0.08] bg-white hover:border-[#485735]/50";
+                        if (!inGoalWindow && savedPaise === 0n) {
+                          tileStyle = "border-black/[0.05] bg-[#f7f7f5] opacity-60 hover:opacity-100";
+                        } else if (rec?.status === "ABOVE_TARGET") {
+                          tileStyle = "border-[#485735] bg-[#ededd2]";
+                        } else if (rec?.status === "SAVED") {
+                          tileStyle = "border-[#75864d] bg-[#e9f5eb]";
+                        } else if (rec?.status === "PARTIALLY_SAVED") {
+                          tileStyle = "border-[#b7b1a7] bg-[#f9f6ef]";
+                        } else if (rec?.status === "MISSED") {
+                          tileStyle = "border-black/15 bg-[#f4f4f2]";
+                        }
+
+                        return (
+                          <button
+                            key={iso}
+                            type="button"
+                            onClick={() => {
+                              setEntryDate(iso);
+                              setEditingEntryId(null);
+                              if (rec?.entries && rec.entries.length > 0 && rec.entries[0].entryType === "SELF_REPORTED") {
+                                setEntryCatId(rec.entries[0].categoryId);
+                                setEditingEntryId(rec.entries[0].entryId);
+                                setEntryRupees((Number(rec.entries[0].amountPaise) / 100).toString());
+                                setEntryNotes(rec.entries[0].notes || "");
+                              } else {
+                                setEntryRupees("");
+                                setEntryNotes("");
+                              }
+                            }}
+                            className={`flex min-h-[76px] flex-col justify-between rounded-xl border p-1.5 text-left transition ${tileStyle} ${
+                              isSelected ? "ring-2 ring-[#292f21] ring-offset-1" : ""
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1 font-mono text-[11px] font-semibold ${
+                                  isToday ? "bg-[#292f21] text-white" : "text-[#1e1e1c]"
+                                }`}
+                              >
+                                {cell.dayNum}
+                              </span>
+                              {isToday && (
+                                <span className="text-[8px] font-bold uppercase tracking-wider text-[#485735]">
+                                  Today
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-1">
+                              {savedPaise > 0n ? (
+                                <>
+                                  <p className="font-mono text-[11px] font-bold text-[#1e1e1c]">
+                                    {formatInrPaise(savedPaise.toString())}
+                                  </p>
+                                  {firstCat && (
+                                    <p className="truncate text-[9px] text-[#485735]">{firstCat}</p>
+                                  )}
+                                </>
+                              ) : inGoalWindow ? (
+                                <>
+                                  <p className="font-mono text-[10px] font-medium text-[#686c68]">₹0</p>
+                                  {iso >= istToday && BigInt(requiredDailyPaise) > 0n && (
+                                    <p className="truncate text-[8.5px] text-[#485735]">
+                                      Need {formatInrPaise(requiredDailyPaise)}
+                                    </p>
+                                  )}
+                                </>
+                              ) : null}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
+            {/* Right: Selected Date Deposit/Update Form + Per-Purpose Guide */}
+            <div className="lg:col-span-5 space-y-4">
+              {(() => {
+                const selectedDay = days.find((d) => d.date === entryDate);
+                const selectedDayEntries = selectedDay?.entries ?? [];
+                const reqDailyPaise =
+                  calendarSummary?.requiredDailyPaise ?? detail.metrics.requiredDailyPaise;
+
+                return (
+                  <div className="rounded-2xl border border-[#485735]/25 bg-[#f8faf7] p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#485735]">
+                          {editingEntryId ? "Update Saved Amount for Date" : "Log / Deposit for Selected Date"}
+                        </p>
+                        <p className="font-mono text-sm font-semibold text-[#1e1e1c]">
+                          {entryDate} {entryDate === istToday ? "(Today)" : ""}
+                        </p>
+                      </div>
+                      {BigInt(reqDailyPaise) > 0n && (
+                        <button
+                          type="button"
+                          onClick={() => setEntryRupees((Number(reqDailyPaise) / 100).toFixed(2))}
+                          className="rounded-full bg-[#ededd2] px-3 py-1 font-mono text-[10px] font-semibold text-[#292f21] hover:bg-[#dce3b8]"
+                        >
+                          Fill Daily Target: {formatInrPaise(reqDailyPaise)}
+                        </button>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleLogCalendar} className="space-y-3">
+                      <div>
+                        <label htmlFor="cal-cat" className="mb-1 block text-[11px] font-semibold text-[#1e1e1c]">
+                          Purpose / Goal Category
+                        </label>
+                        <select
+                          id="cal-cat"
+                          value={entryCatId}
+                          onChange={(e) => setEntryCatId(e.target.value)}
+                          aria-label="Category for savings entry"
+                          className="w-full rounded-xl border border-black/15 bg-white px-3 py-2 text-xs"
+                        >
+                          {leaves.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.category_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label htmlFor="cal-date" className="mb-1 block text-[11px] font-semibold text-[#1e1e1c]">
+                            Calendar Date
+                          </label>
+                          <input
+                            id="cal-date"
+                            type="date"
+                            value={entryDate}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEntryDate(val);
+                              if (val.length >= 7) setCalendarMonth(val.slice(0, 7));
+                              setEditingEntryId(null);
+                            }}
+                            aria-label="Saving date"
+                            className="w-full rounded-xl border border-black/15 bg-white px-3 py-2 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cal-amt" className="mb-1 block text-[11px] font-semibold text-[#1e1e1c]">
+                            Amount Saved (₹)
+                          </label>
+                          <input
+                            id="cal-amt"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            required
+                            value={entryRupees}
+                            onChange={(e) => setEntryRupees(e.target.value)}
+                            placeholder="e.g. 43.42"
+                            aria-label="Amount saved in rupees"
+                            className="w-full rounded-xl border border-black/15 bg-white px-3 py-2 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <input
+                        value={entryNotes}
+                        onChange={(e) => setEntryNotes(e.target.value)}
+                        placeholder="Optional note (e.g. Today's delivery shift savings)"
+                        className="w-full rounded-xl border border-black/15 bg-white px-3 py-2 text-xs"
+                      />
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          disabled={calendarBusy}
+                          className="flex-1 rounded-full bg-[#1e1e1c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#292f21] disabled:opacity-55"
+                        >
+                          {calendarBusy
+                            ? "Updating Calendar..."
+                            : editingEntryId
+                              ? "Update Date Amount"
+                              : "Save Daily Entry"}
+                        </button>
+                        {editingEntryId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingEntryId(null);
+                              setEntryRupees("");
+                              setEntryNotes("");
+                            }}
+                            className="rounded-full border border-black/15 bg-white px-3 py-2 text-xs font-medium text-[#585c58]"
+                          >
+                            New Entry
+                          </button>
+                        )}
+                      </div>
+                    </form>
+
+                    {/* Entries recorded on the selected date */}
+                    {selectedDayEntries.length > 0 && (
+                      <div className="border-t border-black/10 pt-3 space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#686c68]">
+                          Recorded on {entryDate}
+                        </p>
+                        {selectedDayEntries.map((ent) => (
+                          <div
+                            key={ent.entryId}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-black/10 bg-white px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#1e1e1c] truncate">{ent.categoryName}</p>
+                              <p className="font-mono text-[11px] text-[#485735]">
+                                {formatInrPaise(ent.amountPaise)} · {ent.entryType}
+                              </p>
+                            </div>
+                            {ent.entryType === "SELF_REPORTED" && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingEntryId(ent.entryId);
+                                    setEntryCatId(ent.categoryId);
+                                    setEntryRupees((Number(ent.amountPaise) / 100).toString());
+                                    setEntryNotes(ent.notes || "");
+                                  }}
+                                  className="rounded-full border border-black/15 px-2.5 py-1 text-[10px] font-semibold hover:bg-[#f4fdf6]"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${ent.categoryName} entry`}
+                                  onClick={() => void handleClearCalendarEntry(ent, entryDate)}
+                                  className="rounded-full p-1 text-[#686c68] hover:bg-red-50 hover:text-red-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Per-Purpose Daily Contribution Guide for Selected Date */}
+              {categoryGuidance.length > 0 && (
+                <div className="rounded-2xl border border-black/10 bg-white p-4 space-y-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#485735]">
+                    How Much to Save Per Purpose ({entryDate})
+                  </p>
+                  <div className="space-y-2">
+                    {categoryGuidance.map((cg) => (
+                      <div
+                        key={cg.categoryId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#f8faf7] px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-[#1e1e1c]">{cg.categoryName}</p>
+                          <p className="text-[11px] text-[#585c58]">
+                            Saved {formatInrPaise(cg.savedPaise)} / {formatInrPaise(cg.allocatedPaise)} ·{" "}
+                            <strong className="text-[#485735]">
+                              Daily needed: {formatInrPaise(cg.suggestedDailyPaise)}
+                            </strong>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingEntryId(null);
+                            setEntryCatId(cg.categoryId);
+                            const usePaise =
+                              BigInt(cg.suggestedDailyPaise) > 0n
+                                ? cg.suggestedDailyPaise
+                                : (calendarSummary?.requiredDailyPaise ?? detail.metrics.requiredDailyPaise);
+                            setEntryRupees((Number(usePaise) / 100).toFixed(2));
+                          }}
+                          className="rounded-full bg-[#292f21] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#485735]"
+                        >
+                          Use Amount
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <p className="mt-1 font-mono font-semibold text-[#1e1e1c]">
-                  {formatInrPaise((BigInt(d.selfReportedPaise) + BigInt(d.verifiedPaise)).toString())}
-                </p>
-              </div>
-            );
-          })}
-        </div>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Section C: ADV-04 Recovery Mode & Deadline Extension */}

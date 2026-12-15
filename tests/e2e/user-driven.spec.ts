@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("User-Driven Registration, Save & Resume Onboarding, and Empty Workspace Integrity", () => {
-  test("Brand new customer starts strictly empty, saves onboarding step, resumes after relogin, and sees personal dashboard", async ({
+test.describe("Email-Only 6-Digit OTP Verification & User-Driven Portal Flows", () => {
+  test("Registration hides phone-OTP badges, checks email exclusivity, and requires Email 6-Digit OTP", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -13,70 +13,97 @@ test.describe("User-Driven Registration, Save & Resume Onboarding, and Empty Wor
       if (msg.type() === "error") errors.push(msg.text());
     });
 
-    const uniqueSuffix = String(Date.now()).slice(-8);
-    const email = `e2e.user.${uniqueSuffix}@example.com`;
-    const phone = `+9199${uniqueSuffix}`;
-    const fullName = `Priya Sharma ${uniqueSuffix.slice(-4)}`;
-
-    // 1. Register new user without predefined financial fixture
     await page.goto("/auth/register");
-    await page.locator("#reg-name").fill(fullName);
-    await page.locator("#reg-phone").fill(phone);
-    await page.locator("#reg-email").fill(email);
-    await page.locator("#reg-pw").fill("StrongPass!2026");
-    await page.getByRole("checkbox").first().check();
-    await page.getByRole("button", { name: /Create Account & Generate Customer ID/i }).click();
+    await expect(page.getByText(/UNVERIFIED/i)).toHaveCount(0);
+    await expect(page.getByText(/Phone verification is currently unavailable/i)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Send SMS OTP/i })).toHaveCount(0);
+    await expect(page.getByText(/Permanent Email ID & 6-Digit OTP/i)).toBeVisible();
+    await expect(page.getByText(/Email 6-Digit OTP: Pending \(Required\)/i)).toBeVisible();
 
-    await expect(page.getByText(/UNIQUE CUSTOMER ID GENERATED/i)).toBeVisible();
-    await page.getByRole("button", { name: /Start Guided Personal Setup/i }).click();
-    await expect(page).toHaveURL(/\/app\/onboarding/);
+    const submitBtn = page.getByRole("button", { name: /Create Account & Generate Customer ID/i });
+    await expect(submitBtn).toBeDisabled();
 
-    // 2. Navigate to Step 4 in onboarding, Save & Continue Later
-    await page.getByRole("button", { name: /4\. Expenses/i }).click();
-    await expect(page.getByText(/GUIDED CUSTOMER SETUP · STEP 4 OF 11/i)).toBeVisible();
-    await page.getByRole("button", { name: /Save & Continue Later/i }).click();
+    // Invalid email rejected cleanly in UI
+    await page.locator("#reg-email").fill("not-an-email");
+    await page.getByRole("button", { name: /^Send Email OTP$/i }).click();
+    await expect(page.getByText(/Enter a valid email address first/i)).toBeVisible();
+
+    // Delivery health endpoint returns emailOtpPolicy and smtp only (no Firebase keys)
+    const healthRes = await page.request.get("/api/v1/auth/delivery-health");
+    expect(healthRes.status()).toBe(200);
+    const healthJson = await healthRes.json();
+    expect(healthJson.data.emailOtpPolicy.ttlSeconds).toBe(300);
+    expect(healthJson.data.smtp.host).toBe("smtp.gmail.com");
+    expect(healthJson.data.firebase).toBeUndefined();
+    expect(healthJson.data.phoneOtpPolicy).toBeUndefined();
+
+    // Backend rejects unverified registration
+    const unverifiedReg = await page.request.post("/api/v1/auth/register", {
+      data: {
+        fullLegalName: "Bypass Attempt User",
+        email: "bypass.attempt@example.com",
+        password: "StrongPassword#2026",
+        consents: { accountProcessing: true, notifications: true },
+      },
+    });
+    expect(unverifiedReg.status()).toBe(422);
+
+    // Already-registered customer email cannot be claimed via OTP -> UI shows Sign In CTA and pre-fills /auth/login
+    await page.locator("#reg-email").fill("ananya.gig@demo.suresavings.in");
+    await page.getByRole("button", { name: /^Send Email OTP$/i }).click();
+    await expect(page.getByText(/Email ID Already Registered/i)).toBeVisible();
+    await expect(page.getByText(/This email ID is already taken\. You need to sign in/i).first()).toBeVisible();
+
+    await page.getByRole("link", { name: /Sign in instead/i }).click();
+    await expect(page).toHaveURL(/\/auth\/login\?email=ananya\.gig/);
+    await expect(page.locator("#login-id")).toHaveValue("ananya.gig@demo.suresavings.in");
+
+    // Sign in cleanly and verify permanent email + editable unique phone in /app/settings
+    await page.locator("#login-pw").fill("SureSave@2026");
+    await page.getByRole("button", { name: /Sign In/i }).first().click();
     await expect(page).toHaveURL(/\/app\/dashboard/);
 
-    // Verify resume banner & empty dashboard states
-    await expect(page.getByText(new RegExp(fullName)).first()).toBeVisible();
-    await expect(page.getByText(/Guided Setup in Progress/i).first()).toBeVisible();
-    await expect(page.getByText(/You haven't created a savings goal yet\./i).first()).toBeVisible();
-    await expect(page.getByText(/Add someone who needs to pay you\./i).first()).toBeVisible();
+    await page.goto("/app/settings");
+    await expect(page.getByText(/Permanent Email ID/i)).toBeVisible();
+    await expect(page.getByText(/Permanent · Cannot Edit/i)).toBeVisible();
+    await expect(page.locator("#upd-phone")).toBeVisible();
 
-    // 3. Log out and sign back in with the newly registered account -> resumes at onboarding Step 4
-    await page.getByRole("button", { name: /Sign out/i }).first().click();
-    await expect(page).toHaveURL(/\/auth\/login/);
+    // Filter expected Chromium 409 log produced by testing intentional duplicate-email rejection
+    const fatal = errors.filter((e) => !e.includes("WebGL") && !e.includes("409 (Conflict)"));
+    expect(fatal).toHaveLength(0);
+  });
 
-    await page.locator("#login-id").fill(email);
-    await page.locator("#login-pw").fill("StrongPass!2026");
+  test("Authenticated customer loads personal workspace, verification status API, and 11-step guided onboarding", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    page.on("response", (res) => {
+      if (res.status() >= 500) errors.push(`HTTP ${res.status()} at ${res.url()}`);
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+
+    await page.goto("/auth/login");
+    await page.locator("#login-id").fill("ananya.gig@demo.suresavings.in");
+    await page.locator("#login-pw").fill("SureSave@2026");
     await page.getByRole("button", { name: /Sign In/i }).first().click();
 
-    await expect(page).toHaveURL(/\/app\/onboarding/);
-    await expect(page.getByText(/GUIDED CUSTOMER SETUP · STEP 4 OF 11/i)).toBeVisible();
-
-    // 4. Minimal activation at Step 11 (skip optional items) -> loads empty personalized dashboard
-    await page.getByRole("button", { name: /11\. Review & Activate/i }).click();
-    await page.getByRole("button", { name: /Confirm & Activate My Personalized Dashboard/i }).click();
     await expect(page).toHaveURL(/\/app\/dashboard/);
 
-    await expect(page.getByText(new RegExp(fullName)).first()).toBeVisible();
-    await expect(page.getByText(/You haven't created a savings goal yet\./i).first()).toBeVisible();
+    const verRes = await page.request.get("/api/v1/auth/verification-status");
+    expect(verRes.status()).toBe(200);
+    const verJson = await verRes.json();
+    expect(verJson.data.mode).toBe("AUTHENTICATED");
+    expect(verJson.data.emailVerified).toBe(true);
 
-    // 5. Inspect empty states on Income, Emergency, Commitments, Receivables, Analytics (zero hardcoded fixtures)
-    await page.goto("/app/income");
-    await expect(page.getByText(/You haven't added any income sources\./i)).toBeVisible();
+    await page.goto("/app/onboarding");
+    await page.getByRole("button", { name: /4\. Expenses/i }).click();
+    await expect(page.getByText(/GUIDED CUSTOMER SETUP · STEP 4 OF 11/i)).toBeVisible();
 
-    await page.goto("/app/emergency");
-    await expect(page.getByText(/Create your own emergency savings pocket\./i)).toBeVisible();
-
-    await page.goto("/app/receivables");
-    await expect(page.getByText(/Add someone who needs to pay you\./i).first()).toBeVisible();
-
-    await page.goto("/app/analytics");
-    await expect(page.getByText(/No savings goals added yet\./i).first()).toBeVisible();
-    await expect(page.getByText(/No What-If simulation loaded yet\./i).first()).toBeVisible();
-
-    const fatal = errors.filter((e) => !e.includes("WebGL"));
+    // Filter expected Chromium 409 log produced by testing intentional duplicate-email rejection
+    const fatal = errors.filter((e) => !e.includes("WebGL") && !e.includes("409 (Conflict)"));
     expect(fatal).toHaveLength(0);
   });
 });

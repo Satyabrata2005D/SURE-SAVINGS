@@ -24,14 +24,14 @@ export async function GET() {
               wr.sla_deadline_at::TEXT, wr.cooling_off_completed_at::TEXT, wr.declined_persuasion_call,
               (SELECT json_agg(json_build_object(
                  'adminId', wa.admin_account_id,
-                 'adminCode', aa.admin_code,
+                 'adminCode', COALESCE(aa.admin_code, wa.admin_code_snapshot, 'DELETED-ADMIN'),
                  'stage', wa.approval_stage,
                  'decision', wa.decision,
                  'notes', wa.review_notes,
                  'decidedAt', wa.decided_at
                ))
                FROM withdrawal_approvals wa
-               JOIN admin_accounts aa ON aa.id = wa.admin_account_id
+               LEFT JOIN admin_accounts aa ON aa.id = wa.admin_account_id
                WHERE wa.withdrawal_request_id = wr.id) AS approvals
        FROM withdrawal_requests wr
        JOIN users u ON u.id = wr.user_id

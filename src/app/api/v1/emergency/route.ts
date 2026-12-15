@@ -13,8 +13,16 @@ const EmergencyActionSchema = z.discriminatedUnion("action", [
     action: z.literal("CREATE_POCKET"),
     pocketName: z.string().min(2).max(100),
     targetAmountPaise: PaiseStringSchema.optional(),
+    initialFundingPaise: PaiseStringSchema.optional(),
+    fundReserveOnCreate: z.boolean().default(true),
     contributionFrequency: z.enum(["DAILY", "WEEKLY", "MONTHLY", "IRREGULAR"]).default("DAILY"),
     description: z.string().max(240).optional(),
+  }),
+  z.object({
+    action: z.literal("ADD_EMERGENCY_FUNDS"),
+    pocketId: z.string().uuid(),
+    amountPaise: PositivePaiseStringSchema,
+    note: z.string().max(240).optional(),
   }),
   z.object({
     action: z.literal("EDIT_POCKET"),
@@ -36,16 +44,74 @@ const EmergencyActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+async function postEmergencyFundingInTx(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  params: {
+    userId: string;
+    pocketId: string;
+    pocketName: string;
+    amountPaise: bigint;
+    description?: string;
+    idempotencyKey: string;
+  },
+) {
+  const books = await ensureUserLedgerBooks(tx, params.userId);
+  const emAsset = await tx.query<{ id: string }>(
+    `SELECT id FROM ledger_accounts WHERE ledger_book_id = $1 AND account_code = '1002-EMERGENCY-CUSTODY'`,
+    [books.books.EMERGENCY_FUND],
+  );
+  const jrn = await postBalancedJournalInTx(tx, {
+    ledgerBookId: books.books.EMERGENCY_FUND,
+    bookType: "EMERGENCY_FUND",
+    ownerUserId: params.userId,
+    journalType: "EMERGENCY_RESERVE_ADD",
+    sourceType: "EMERGENCY_POCKET",
+    sourceReference: params.pocketId,
+    idempotencyKey: params.idempotencyKey,
+    description: params.description || `Added emergency reserve to ${params.pocketName}`,
+    initiatedBy: params.userId,
+    postings: [
+      {
+        accountId: emAsset.rows[0].id,
+        accountCode: "1002-EMERGENCY-CUSTODY",
+        side: "DEBIT",
+        amountPaise: params.amountPaise,
+      },
+      {
+        accountId: books.accounts.emergencyLiabilityId,
+        accountCode: "2002-EMERGENCY-RESERVE",
+        side: "CREDIT",
+        amountPaise: params.amountPaise,
+      },
+    ],
+  });
+  const balances = await computeAndSnapshotSixBalances(tx, params.userId, true);
+  return { journalReference: jrn.journalReference, balances };
+}
+
 export async function GET() {
   const auth = await requireCustomer();
   if (!auth.ok) return auth.response;
 
   const data = await withUserContext(auth.customer.userId, async (tx) => {
     const pockets = await tx.query<Record<string, unknown>>(
-      `SELECT id, pocket_name, target_amount_paise::TEXT, contribution_frequency::TEXT, description, created_at::TEXT
-       FROM emergency_pockets
-       WHERE user_id = $1 AND archived_at IS NULL
-       ORDER BY created_at DESC`,
+      `SELECT ep.id, ep.pocket_name, ep.target_amount_paise::TEXT, ep.contribution_frequency::TEXT,
+              ep.description, ep.created_at::TEXT,
+              COALESCE((
+                SELECT SUM(lp.amount_paise)
+                FROM ledger_journal_entries lje
+                JOIN ledger_postings lp ON lp.journal_entry_id = lje.id
+                JOIN ledger_accounts la ON la.id = lp.account_id
+                WHERE lje.owner_user_id = ep.user_id
+                  AND lje.source_type = 'EMERGENCY_POCKET'
+                  AND lje.source_reference = ep.id::TEXT
+                  AND lje.status = 'POSTED'
+                  AND la.account_code = '2002-EMERGENCY-RESERVE'
+                  AND lp.side = 'CREDIT'
+              ), 0)::TEXT AS funded_paise
+       FROM emergency_pockets ep
+       WHERE ep.user_id = $1 AND ep.archived_at IS NULL
+       ORDER BY ep.created_at DESC`,
       [auth.customer.userId],
     );
     const balances = await computeAndSnapshotSixBalances(tx, auth.customer.userId, false);
@@ -87,16 +153,80 @@ export async function POST(req: NextRequest) {
     const input = EmergencyActionSchema.parse(await req.json());
 
     if (input.action === "CREATE_POCKET") {
-      const pocket = await withUserContext(auth.customer.userId, async (tx) => {
+      const outcome = await withUserContext(auth.customer.userId, async (tx) => {
         const res = await tx.query<Record<string, unknown>>(
           `INSERT INTO emergency_pockets (user_id, pocket_name, target_amount_paise, contribution_frequency, description)
            VALUES ($1,$2,$3,$4,$5)
            RETURNING id, pocket_name, target_amount_paise::TEXT, contribution_frequency::TEXT, description`,
           [auth.customer.userId, input.pocketName.trim(), input.targetAmountPaise ?? null, input.contributionFrequency, input.description ?? null],
         );
-        return res.rows[0];
+        const pocket = res.rows[0];
+        const rawFundPaise =
+          input.initialFundingPaise ??
+          (input.fundReserveOnCreate ? input.targetAmountPaise : undefined) ??
+          "0";
+        const fundPaise = BigInt(rawFundPaise);
+        if (fundPaise > 0n) {
+          const funded = await postEmergencyFundingInTx(tx, {
+            userId: auth.customer.userId,
+            pocketId: String(pocket.id),
+            pocketName: String(pocket.pocket_name),
+            amountPaise: fundPaise,
+            description: `Initial emergency reserve allocated for ${pocket.pocket_name}`,
+            idempotencyKey: `EMG-CREATE-${String(pocket.id)}`,
+          });
+          return {
+            ...pocket,
+            fundedAmountPaise: fundPaise.toString(),
+            journalReference: funded.journalReference,
+            availableEmergencyBalancePaise: funded.balances.availableEmergencyBalancePaise,
+          };
+        }
+        return pocket;
       });
-      return apiSuccess(pocket, 201);
+      return apiSuccess(outcome, 201);
+    }
+
+    if (input.action === "ADD_EMERGENCY_FUNDS") {
+      const amount = BigInt(input.amountPaise);
+      const outcome = await withUserContext(auth.customer.userId, async (tx) => {
+        const pRes = await tx.query<{ id: string; pocket_name: string }>(
+          `SELECT id, pocket_name FROM emergency_pockets WHERE id = $1 AND user_id = $2 AND archived_at IS NULL`,
+          [input.pocketId, auth.customer.userId],
+        );
+        if (pRes.rows.length === 0) return null;
+        const p = pRes.rows[0];
+        const funded = await postEmergencyFundingInTx(tx, {
+          userId: auth.customer.userId,
+          pocketId: p.id,
+          pocketName: p.pocket_name,
+          amountPaise: amount,
+          description: input.note?.trim() || `Emergency reserve deposit to ${p.pocket_name}`,
+          idempotencyKey: `EMG-ADD-${crypto.randomUUID()}`,
+        });
+        await appendAuditLog(tx, {
+          actorType: "CUSTOMER",
+          actorId: auth.customer.userId,
+          action: "EMERGENCY_FUNDS_ADDED",
+          resourceType: "EMERGENCY_POCKET",
+          resourceId: p.id,
+          customerId: auth.customer.userId,
+          newState: {
+            pocketName: p.pocket_name,
+            amountPaise: amount.toString(),
+            journalReference: funded.journalReference,
+          },
+        });
+        return {
+          pocketId: p.id,
+          pocketName: p.pocket_name,
+          addedAmountPaise: amount.toString(),
+          journalReference: funded.journalReference,
+          availableEmergencyBalancePaise: funded.balances.availableEmergencyBalancePaise,
+        };
+      });
+      if (!outcome) return apiError("RESOURCE_NOT_FOUND", "Emergency pocket not found.");
+      return apiSuccess(outcome, 201);
     }
 
     if (input.action === "EDIT_POCKET") {

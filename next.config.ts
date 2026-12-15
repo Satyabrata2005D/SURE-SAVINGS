@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
     "pg",
     "exceljs",
     "pdf-lib",
+    "nodemailer",
   ],
   transpilePackages: ["three", "@react-three/fiber", "@react-three/drei"],
   images: {

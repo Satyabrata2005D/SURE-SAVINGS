@@ -10,8 +10,9 @@ import {
   CheckCircle2,
   FileCheck2,
   Globe,
+  Loader2,
+  MailCheck,
   ShieldCheck,
-  Smartphone,
   Sparkles,
 } from "lucide-react";
 import { useLocale } from "@/components/providers/LocaleProvider";
@@ -19,6 +20,8 @@ import { LOCALE_LABELS, type SupportedLocale } from "@/i18n/messages";
 import { loadPlanDraft, clearPlanDraft } from "@/lib/onboardingDraft";
 import { PortalAmbientRibbonFallback } from "@/components/three/PortalAmbientRibbonCanvas";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { SixDigitOtpInput } from "@/components/auth/SixDigitOtpInput";
+import { normalizeEmailAddress, normalizeIndianPhoneE164 } from "@/infrastructure/auth/phone";
 
 const PortalAmbientRibbonCanvas = dynamic(
   () =>
@@ -139,12 +142,15 @@ export default function CustomerRegisterPage() {
     consentNotifications: true,
   });
 
-  // REG-04 Phone OTP verification
-  const [otpChallengeToken, setOtpChallengeToken] = useState("");
-  const [otpInput, setOtpInput] = useState("");
-  const [sandboxOtp, setSandboxOtp] = useState<string | null>(null);
-  const [verifiedPhoneToken, setVerifiedPhoneToken] = useState("");
-  const [otpBusy, setOtpBusy] = useState(false);
+  // REG-05 Backend 6-digit Email OTP verification
+  const [emailChallengeId, setEmailChallengeId] = useState("");
+  const [emailOtpInput, setEmailOtpInput] = useState("");
+  const [emailOtpBusy, setEmailOtpBusy] = useState(false);
+  const [emailCooldown, setEmailCooldown] = useState(0);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailMaskedInfo, setEmailMaskedInfo] = useState("");
+  const [verifiedEmailProof, setVerifiedEmailProof] = useState("");
+  const [emailAlreadyTaken, setEmailAlreadyTaken] = useState(false);
 
   // Optional GOAL-01..07 Starter Plan (hydrated from landing draft if available)
   const [includeGoal, setIncludeGoal] = useState(false);
@@ -197,62 +203,119 @@ export default function CustomerRegisterPage() {
     }
   }
 
-  async function handleSendOtp() {
-    setError(null);
-    if (!form.phone.trim()) {
-      setError("Enter your mobile number first to receive OTP (REG-04).");
-      return;
-    }
-    setOtpBusy(true);
-    try {
-      const res = await fetch("/api/v1/auth/otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "SEND_REGISTER_OTP", phone: form.phone }),
-      });
-      const json = await res.json();
-      if (!json.success) {
-        setError(json.error?.message || "Could not dispatch registration OTP.");
-        return;
-      }
-      setOtpChallengeToken(json.data.challengeToken);
-      setSandboxOtp(json.data.sandboxDemoOtp ?? null);
-      if (json.data.sandboxDemoOtp) {
-        setOtpInput(json.data.sandboxDemoOtp);
-      }
-    } finally {
-      setOtpBusy(false);
+  useEffect(() => {
+    if (emailCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setEmailCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [emailCooldown]);
+
+  function resetEmailVerification(clearEmail = false) {
+    setEmailChallengeId("");
+    setEmailOtpInput("");
+    setEmailError(null);
+    setEmailMaskedInfo("");
+    setVerifiedEmailProof("");
+    setEmailAlreadyTaken(false);
+    if (clearEmail) {
+      setForm((prev) => ({ ...prev, email: "" }));
     }
   }
 
-  async function handleVerifyOtp() {
+  async function handleSendEmailOtp() {
     setError(null);
-    setOtpBusy(true);
+    setEmailError(null);
+    setEmailAlreadyTaken(false);
+    let normalized: string;
     try {
-      const res = await fetch("/api/v1/auth/otp", {
+      normalized = normalizeEmailAddress(form.email);
+    } catch {
+      setEmailError("Enter a valid email address first (REG-05).");
+      return;
+    }
+
+    setEmailOtpBusy(true);
+    try {
+      const res = await fetch("/api/v1/auth/email-otp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalized, purpose: "REGISTER_EMAIL" }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        if (json.error?.code === "EMAIL_EXISTS") {
+          setEmailAlreadyTaken(true);
+        }
+        const retrySec = Number(json.error?.details?.retryAfterSeconds || 0);
+        if (retrySec > 0) setEmailCooldown(retrySec);
+        setEmailError(json.error?.message || "Could not send email verification code.");
+        return;
+      }
+      setEmailChallengeId(json.data.challengeId);
+      setEmailMaskedInfo(json.data.emailMasked);
+      setEmailOtpInput("");
+      setEmailCooldown(Number(json.data.cooldownSeconds || 60));
+    } catch {
+      setEmailError("Network error while sending email verification code.");
+    } finally {
+      setEmailOtpBusy(false);
+    }
+  }
+
+  async function handleVerifyEmailOtp() {
+    setError(null);
+    setEmailError(null);
+    if (!/^\d{6}$/.test(emailOtpInput.trim())) {
+      setEmailError("Enter all 6 digits of your email verification code.");
+      return;
+    }
+
+    setEmailOtpBusy(true);
+    try {
+      const res = await fetch("/api/v1/auth/email-otp/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "VERIFY_REGISTER_OTP",
-          phone: form.phone,
-          otpCode: otpInput,
-          challengeToken: otpChallengeToken,
+          email: form.email.trim().toLowerCase(),
+          otpCode: emailOtpInput.trim(),
+          purpose: "REGISTER_EMAIL",
+          challengeId: emailChallengeId || undefined,
         }),
       });
       const json = await res.json();
-      if (!json.success) {
-        setError(json.error?.message || "Invalid OTP code.");
+      if (!res.ok || !json.success) {
+        setEmailError(json.error?.message || "Invalid email OTP code.");
         return;
       }
-      setVerifiedPhoneToken(json.data.verifiedPhoneToken);
+      setVerifiedEmailProof(json.data.verifiedEmailProof);
+    } catch {
+      setEmailError("Network error while verifying email code.");
     } finally {
-      setOtpBusy(false);
+      setEmailOtpBusy(false);
     }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (!verifiedEmailProof) {
+      setError("Verify your email address with the 6-digit Email OTP before creating your account.");
+      return;
+    }
+    if (form.phone.trim()) {
+      try {
+        normalizeIndianPhoneE164(form.phone);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message.replace(/^PHONE_INVALID:\s*/, "")
+            : "Enter a valid 10-digit Indian (+91) mobile number or leave it blank.",
+        );
+        return;
+      }
+    }
 
     if (/\d{12}/.test(form.kycReferenceHint.replace(/[\s-]/g, ""))) {
       setError(
@@ -288,7 +351,7 @@ export default function CustomerRegisterPage() {
         state: form.state || undefined,
         pinCode: form.pinCode || undefined,
         profilePhotoDataUrl: form.profilePhotoDataUrl || undefined,
-        verifiedPhoneToken: verifiedPhoneToken || undefined,
+        verifiedEmailProof,
         consents: {
           accountProcessing: true,
           notifications: form.consentNotifications,
@@ -334,6 +397,9 @@ export default function CustomerRegisterPage() {
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
+        if (json.error?.code === "EMAIL_EXISTS") {
+          setEmailAlreadyTaken(true);
+        }
         setError(json.error?.message ?? "Registration failed.");
         return;
       }
@@ -485,83 +551,146 @@ export default function CustomerRegisterPage() {
                     />
                   </div>
 
-                  {/* REG-04 Mobile + OTP */}
-                  <div className="sm:col-span-2 rounded-xl border border-[#485735]/20 bg-[#f7f9f5] p-3.5 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label htmlFor="reg-phone" className="flex items-center gap-1.5 text-xs font-medium text-[#1e1e1c]">
-                        <Smartphone className="h-3.5 w-3.5 text-[#485735]" />
-                        REG-04 · Mobile Number &amp; OTP Verification (+91)
-                      </label>
-                      {verifiedPhoneToken && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3e0] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#292f21]">
-                          <CheckCircle2 className="h-3 w-3 text-[#485735]" />
-                          Mobile OTP Verified
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
+                  {/* Optional Contact Mobile Number (Editable later in Settings · Exclusive to 1 account) */}
+                  <div className="sm:col-span-2">
+                    <label htmlFor="reg-phone" className="block text-xs font-medium text-[#1e1e1c]">
+                      Mobile Number (+91){" "}
+                      <span className="text-[10.5px] font-normal text-[#585c58]">
+                        (Optional · Editable later in Settings · Exclusive to 1 account)
+                      </span>
+                    </label>
+                    <div className="mt-1 flex gap-2">
+                      <div className="flex items-center rounded-xl border border-black/15 bg-[#ededd2]/70 px-3 py-2 text-xs font-semibold text-[#292f21]">
+                        🇮🇳 +91
+                      </div>
                       <input
                         id="reg-phone"
                         type="tel"
                         value={form.phone}
+                        onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                        className="flex-1 rounded-xl border border-black/15 bg-[#fcfdfd] px-3.5 py-2 text-sm shadow-xs focus:border-[#485735] focus:outline-none"
+                        placeholder="9830012345 (optional)"
+                      />
+                    </div>
+                  </div>
+
+                  {/* REG-05 Permanent Email ID + Backend 6-digit Email OTP */}
+                  <div className="sm:col-span-2 rounded-2xl border border-[#485735]/20 bg-gradient-to-br from-[#f8faf5] to-[#f1f5ec] p-4 shadow-xs space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="reg-email" className="flex items-center gap-1.5 text-xs font-medium text-[#1e1e1c]">
+                        <MailCheck className="h-3.5 w-3.5 text-[#485735]" />
+                        <span>
+                          REG-05 · Permanent Email ID &amp; 6-Digit OTP *{" "}
+                          <span className="text-[10.5px] font-normal text-[#7a3e28]">
+                            (Permanent · Cannot be edited after signup)
+                          </span>
+                        </span>
+                      </label>
+                      {verifiedEmailProof ? (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3e0] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#292f21]">
+                            <CheckCircle2 className="h-3 w-3 text-[#485735]" />
+                            Email Verified ({emailMaskedInfo || "6-digit OTP"})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => resetEmailVerification(false)}
+                            className="text-[11px] font-medium text-[#485735] underline underline-offset-2"
+                          >
+                            Change
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[10.5px] font-medium text-[#585c58]">Single-use · Exclusive to 1 account</span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        id="reg-email"
+                        type="email"
+                        required
+                        disabled={Boolean(verifiedEmailProof)}
+                        value={form.email}
                         onChange={(e) => {
-                          setForm({ ...form, phone: e.target.value });
-                          setVerifiedPhoneToken("");
+                          setForm({ ...form, email: e.target.value });
+                          if (emailChallengeId || verifiedEmailProof || emailAlreadyTaken || emailError) {
+                            resetEmailVerification(false);
+                          }
                         }}
-                        className="flex-1 min-w-[180px] rounded-xl border border-black/15 bg-white px-3.5 py-2 text-sm"
-                        placeholder="+919830012345"
+                        className="flex-1 min-w-[200px] rounded-xl border border-black/15 bg-white px-3.5 py-2 text-sm shadow-xs focus:border-[#485735] focus:outline-none disabled:bg-[#f2f4ef]"
+                        placeholder="you@example.com"
                       />
                       <button
                         type="button"
-                        disabled={otpBusy}
-                        onClick={() => void handleSendOtp()}
-                        className="rounded-xl border border-[#485735] bg-white px-3.5 py-2 text-xs font-medium text-[#292f21] hover:bg-[#ededd2]"
+                        disabled={emailOtpBusy || Boolean(verifiedEmailProof) || emailCooldown > 0}
+                        onClick={() => void handleSendEmailOtp()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#485735] bg-white px-4 py-2 text-xs font-medium text-[#292f21] transition hover:bg-[#ededd2] disabled:opacity-50"
                       >
-                        Send OTP
+                        {emailOtpBusy && !emailChallengeId && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>
+                          {emailCooldown > 0
+                            ? `Resend in ${emailCooldown}s`
+                            : emailChallengeId
+                              ? "Resend Email OTP"
+                              : "Send Email OTP"}
+                        </span>
                       </button>
                     </div>
-                    {otpChallengeToken && !verifiedPhoneToken && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {sandboxOtp && (
-                          <span className="rounded-lg bg-[#ededd2] px-2.5 py-1 text-[11px] font-mono text-[#292f21]">
-                            Sandbox OTP: {sandboxOtp}
-                          </span>
-                        )}
-                        <input
-                          aria-label="Enter 6-digit OTP"
-                          maxLength={6}
-                          value={otpInput}
-                          onChange={(e) => setOtpInput(e.target.value)}
-                          placeholder="6-digit OTP"
-                          className="w-32 rounded-xl border border-black/15 bg-white px-3 py-1.5 font-mono text-xs"
-                        />
-                        <button
-                          type="button"
-                          disabled={otpBusy || otpInput.length !== 6}
-                          onClick={() => void handleVerifyOtp()}
-                          className="rounded-xl bg-[#292f21] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+
+                    {emailAlreadyTaken && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#485735]/30 bg-white px-4 py-3 text-xs shadow-xs">
+                        <div>
+                          <p className="font-semibold text-[#1e1e1c]">Email ID Already Registered</p>
+                          <p className="mt-0.5 text-[11.5px] text-[#585c58]">
+                            This email ID is already taken. You need to sign in — you do not need to sign up.
+                          </p>
+                        </div>
+                        <Link
+                          href={`/auth/login?email=${encodeURIComponent(form.email.trim())}`}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#292f21] px-4 py-2 text-[11px] font-semibold text-white transition hover:bg-[#485735]"
                         >
-                          Verify OTP
-                        </button>
+                          <span>Sign in instead</span>
+                          <ArrowRight className="h-3 w-3" />
+                        </Link>
                       </div>
+                    )}
+
+                    {emailChallengeId && !verifiedEmailProof && (
+                      <div className="rounded-xl border border-black/10 bg-white p-3 space-y-2.5">
+                        <span className="block text-[11px] font-medium text-[#585c58]">
+                          Enter 6-digit OTP sent to {emailMaskedInfo || "your inbox"} (max 5 attempts)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <SixDigitOtpInput
+                            idPrefix="reg-email-otp"
+                            label="Email verification OTP"
+                            value={emailOtpInput}
+                            onChange={setEmailOtpInput}
+                            disabled={emailOtpBusy}
+                            error={Boolean(emailError)}
+                          />
+                          <button
+                            type="button"
+                            disabled={emailOtpBusy || emailOtpInput.length !== 6}
+                            onClick={() => void handleVerifyEmailOtp()}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#292f21] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#485735] disabled:opacity-50"
+                          >
+                            {emailOtpBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>Verify Email OTP</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {emailError && (
+                      <p role="alert" className="text-[11.5px] font-medium text-red-700">
+                        {emailError}
+                      </p>
                     )}
                   </div>
 
-                  <div>
-                    <label htmlFor="reg-email" className="block text-xs font-medium text-[#1e1e1c]">
-                      REG-05 · Email Address
-                    </label>
-                    <input
-                      id="reg-email"
-                      type="email"
-                      value={form.email}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
-                      className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3.5 py-2.5 text-sm"
-                      placeholder="you@example.com"
-                    />
-                  </div>
-
-                  <div>
+                  <div className="sm:col-span-2">
                     <label htmlFor="reg-pw" className="block text-xs font-medium text-[#1e1e1c]">
                       Password (min 8 chars) *
                     </label>
@@ -864,6 +993,20 @@ export default function CustomerRegisterPage() {
                 </label>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#485735]/20 bg-[#f7f9f5] px-4 py-3 text-xs">
+                <span className="font-semibold text-[#1e1e1c]">Email Verification</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                    verifiedEmailProof
+                      ? "bg-[#e6f3e0] text-[#292f21]"
+                      : "bg-white border border-black/10 text-[#585c58]"
+                  }`}
+                >
+                  {verifiedEmailProof ? <CheckCircle2 className="h-3 w-3 text-[#485735]" /> : null}
+                  Email 6-Digit OTP: {verifiedEmailProof ? "Verified" : "Pending (Required)"}
+                </span>
+              </div>
+
               {error && (
                 <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
                   {error}
@@ -872,8 +1015,8 @@ export default function CustomerRegisterPage() {
 
               <button
                 type="submit"
-                disabled={loading}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1e1e1c] px-5 text-xs font-semibold text-white transition hover:bg-[#292f21] disabled:opacity-60"
+                disabled={loading || !verifiedEmailProof}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1e1e1c] px-5 text-xs font-semibold text-white transition hover:bg-[#292f21] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <span>{loading ? "Generating Customer ID & Ledger…" : "Create Account & Generate Customer ID"}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

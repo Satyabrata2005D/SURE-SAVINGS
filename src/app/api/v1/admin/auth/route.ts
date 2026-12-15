@@ -7,11 +7,13 @@ import { verifyPassword } from "@/infrastructure/security/crypto";
 import { createAdminSession, revokeAdminSession } from "@/infrastructure/security/session";
 import { handleRouteError, requireAdmin } from "@/infrastructure/http/routeHelpers";
 import { appendAuditLog } from "@/infrastructure/security/audit";
+import { verifyEmailOtpChallenge } from "@/infrastructure/auth/emailOtpService";
+import { getRequestContextHints } from "@/infrastructure/auth/verificationProofs";
 
 const AdminLoginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().min(3, "Enter your admin email or Admin Portal Login ID."),
   password: z.string().min(1),
-  mfaCode: z.string().min(6).max(12),
+  mfaCode: z.string().trim().min(6, "Enter a 6-digit MFA code or Email Login OTP.").max(12),
 });
 
 export async function GET() {
@@ -24,6 +26,7 @@ export async function POST(req: NextRequest) {
   try {
     await ensureDemoSeeded();
     const input = AdminLoginSchema.parse(await req.json());
+    const identifier = input.email.trim();
 
     const admin = await withSystemContext(async (tx) => {
       const res = await tx.query<{
@@ -36,8 +39,10 @@ export async function POST(req: NextRequest) {
         seat_number: number | null;
       }>(
         `SELECT id, admin_code, display_name, email::TEXT, password_hash, status::TEXT, seat_number
-         FROM admin_accounts WHERE email = $1 LIMIT 1`,
-        [input.email.trim()],
+         FROM admin_accounts
+         WHERE email = $1 OR UPPER(admin_code) = UPPER($1)
+         LIMIT 1`,
+        [identifier],
       );
       return res.rows[0] ?? null;
     });
@@ -50,9 +55,28 @@ export async function POST(req: NextRequest) {
     const validPass = await verifyPassword(admin.password_hash, input.password);
     if (!validPass) return apiError("INVALID_CREDENTIALS", "Invalid administrator credentials.");
 
-    // In staging/dev demo mode, accept standardized TOTP/WebAuthn step-up verification token "246810" or any 6-digit dev passkey assertion when configured
-    if (input.mfaCode !== "246810" && process.env.SURE_SAVINGS_ENV === "PRODUCTION") {
-      return apiError("UNAUTHORIZED", "Valid WebAuthn/TOTP MFA assertion required.");
+    const allowStagingCode =
+      process.env.SURE_SAVINGS_ENV !== "PRODUCTION" || process.env.ALLOW_STATIC_ADMIN_MFA === "true";
+
+    if (input.mfaCode === "246810" && allowStagingCode) {
+      // Allowed staging/dev TOTP assertion for pre-seeded dual-approval E2E verification
+    } else {
+      const { ipAddress, sessionHint } = getRequestContextHints(req);
+      const otpCheck = await verifyEmailOtpChallenge({
+        email: admin.email,
+        otpCode: input.mfaCode,
+        purpose: "ADMIN_LOGIN_MFA",
+        ipAddress,
+        sessionHint,
+      });
+      if (!otpCheck.ok) {
+        return apiError(
+          "UNAUTHORIZED",
+          otpCheck.code === "OTP_INVALID" || otpCheck.code === "OTP_EXPIRED"
+            ? `${otpCheck.message} Request a 6-digit Login MFA OTP to your registered email.`
+            : otpCheck.message,
+        );
+      }
     }
 
     await createAdminSession({

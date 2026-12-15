@@ -345,17 +345,15 @@ export default function CustomerDashboardPage() {
     }
     setBusyMsg(`Adding ₹${rupees} to emergency reserve…`);
     try {
-      const res = await fetch("/api/v1/deposits", {
+      const res = await fetch("/api/v1/emergency", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": `emg-add-${Date.now()}`,
         },
         body: JSON.stringify({
-          destinationType: "EMERGENCY_POCKET",
-          destinationId: state.emergencyPocketId,
+          action: "ADD_EMERGENCY_FUNDS",
+          pocketId: state.emergencyPocketId,
           amountPaise: String(rupees * 100),
-          providerMode: "SIMULATED",
         }),
       });
       const json = await res.json();
@@ -365,7 +363,7 @@ export default function CustomerDashboardPage() {
       }
       setFeedback({
         kind: "ok",
-        msg: `Added ₹${rupees} to your separate Emergency Reserve (SIMULATED Model A sandbox). Always unlocked with zero fee.`,
+        msg: `Added ₹${rupees} to your separate Emergency Reserve. Available balance updated immediately.`,
       });
       await loadAll();
     } finally {

@@ -6,8 +6,10 @@ import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHe
 import { appendAuditLog } from "@/infrastructure/security/audit";
 import { initiateTokenizedKycSession, type SupportedDocumentType } from "@/integrations/kyc";
 import { maskEmail, maskPhone } from "@/infrastructure/security/crypto";
+import { normalizeIndianPhoneE164 } from "@/infrastructure/auth/phone";
 
 const PatchProfileSchema = z.object({
+  phone: z.string().max(18).optional(),
   occupationLabel: z.string().max(100).optional(),
   professionGroupLabel: z.string().max(100).optional(),
   incomeRangeLabel: z.string().max(100).optional(),
@@ -47,7 +49,7 @@ export async function GET() {
   const profile = await withUserContext(auth.customer.userId, async (tx) => {
     const pRes = await tx.query<Record<string, unknown>>(
       `SELECT u.customer_code, u.phone_e164, u.email::TEXT, u.status::TEXT, u.legal_name_verified,
-              u.phone_verified_at::TEXT, u.email_verified_at::TEXT,
+              u.phone_verified_at::TEXT, u.phone_verification_status, u.email_verified_at::TEXT,
               p.full_legal_name, p.profile_photo_object_key, p.address_line_1, p.city, p.district,
               p.state, p.pin_code, p.profession_group_label, p.occupation_label, p.income_range_label,
               p.preferred_language, p.timezone_name, p.version,
@@ -71,6 +73,8 @@ export async function GET() {
       ...row,
       phoneMasked: maskPhone(row?.phone_e164 as string | null),
       emailMasked: maskEmail(row?.email as string | null),
+      emailLocked: Boolean(row?.email),
+      phoneEditable: true,
       kycHistory: kycRes.rows,
       latestKyc: kycRes.rows[0] ?? { status: "NOT_SUBMITTED" },
     };
@@ -83,7 +87,81 @@ export async function PATCH(req: NextRequest) {
   try {
     const auth = await requireCustomer();
     if (!auth.ok) return auth.response;
-    const input = PatchProfileSchema.parse(await req.json());
+    const rawBody = (await req.json()) as Record<string, unknown>;
+
+    if ("email" in rawBody || "newEmail" in rawBody) {
+      await withSystemContext(async (tx) => {
+        await appendAuditLog(tx, {
+          actorType: "CUSTOMER",
+          actorId: auth.customer.userId,
+          action: "EMAIL_MODIFICATION_BLOCKED",
+          resourceType: "USER",
+          resourceId: auth.customer.userId,
+          customerId: auth.customer.userId,
+          newState: { policy: "PERMANENT_IMMUTABLE_EMAIL" },
+        });
+      });
+      return apiError(
+        "FORBIDDEN",
+        "Registered email ID is permanent and cannot be modified. You can only edit your mobile number and profile details.",
+      );
+    }
+
+    const input = PatchProfileSchema.parse(rawBody);
+
+    let normalizedPhone: string | undefined;
+    if (input.phone !== undefined && input.phone.trim() !== "") {
+      try {
+        normalizedPhone = normalizeIndianPhoneE164(input.phone);
+      } catch (err) {
+        return apiError(
+          "INVALID_REQUEST",
+          err instanceof Error ? err.message : "Enter a valid 10-digit Indian (+91) mobile number.",
+        );
+      }
+    }
+
+    if (normalizedPhone !== undefined) {
+      const phoneOutcome = await withSystemContext(async (tx) => {
+        const current = await tx.query<{ phone_e164: string | null }>(
+          `SELECT phone_e164 FROM users WHERE id = $1`,
+          [auth.customer.userId],
+        );
+        const currentPhone = current.rows[0]?.phone_e164 ?? null;
+        if (currentPhone === normalizedPhone) {
+          return { unchanged: true as const };
+        }
+        const dup = await tx.query<{ id: string }>(
+          `SELECT id FROM users WHERE phone_e164 = $1 AND archived_at IS NULL`,
+          [normalizedPhone],
+        );
+        if (dup.rows.some((r) => r.id !== auth.customer.userId)) {
+          return { conflict: true as const };
+        }
+        await tx.query(`UPDATE users SET phone_e164 = $1, updated_at = now() WHERE id = $2`, [
+          normalizedPhone,
+          auth.customer.userId,
+        ]);
+        await appendAuditLog(tx, {
+          actorType: "CUSTOMER",
+          actorId: auth.customer.userId,
+          action: "PHONE_NUMBER_UPDATED",
+          resourceType: "USER",
+          resourceId: auth.customer.userId,
+          customerId: auth.customer.userId,
+          previousState: { phoneMasked: maskPhone(currentPhone) },
+          newState: { phoneMasked: maskPhone(normalizedPhone) },
+        });
+        return { updated: true as const };
+      });
+
+      if ("conflict" in phoneOutcome) {
+        return apiError(
+          "PHONE_EXISTS",
+          "This mobile number is already linked to another SURE SAVINGS account. Only one account can use this phone number.",
+        );
+      }
+    }
 
     const updated = await withUserContext(auth.customer.userId, async (tx) => {
       await tx.query(

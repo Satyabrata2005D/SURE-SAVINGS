@@ -48,59 +48,12 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // REG-04: Pre-registration mobile OTP verification (stateless HMAC-signed challenge)
-    if (body?.action === "SEND_REGISTER_OTP") {
-      const input = SendPreauthOtpSchema.parse(body);
-      const phoneE164 = normalizePhoneE164(input.phone);
-      const dup = await withSystemContext((tx) =>
-        tx.query(`SELECT id FROM users WHERE phone_e164 = $1 AND archived_at IS NULL`, [phoneE164]),
+    // Legacy pre-registration fake phone OTP shortcut disabled: require Email OTP + Firebase Phone Auth
+    if (body?.action === "SEND_REGISTER_OTP" || body?.action === "VERIFY_REGISTER_OTP") {
+      return apiError(
+        "INVALID_REQUEST",
+        "Registration verification requires 6-digit Email OTP (/api/v1/auth/email-otp/send & /verify) and Firebase Phone OTP verified via /api/v1/auth/phone-otp/verify.",
       );
-      if (dup.rows.length > 0) {
-        return apiError("PHONE_EXISTS", "This phone number is already registered (one number per account).");
-      }
-      const code = String(crypto.randomInt(100000, 999999));
-      const exp = String(Date.now() + 10 * 60 * 1000);
-      const nonce = crypto.randomBytes(6).toString("hex");
-      const codeHash = crypto.createHash("sha256").update(`REGISTER:${phoneE164}:${code}:${nonce}`).digest("hex");
-      const challengeToken = signOtpEnvelope({
-        purpose: "REGISTER_CHALLENGE",
-        phone: phoneE164,
-        nonce,
-        codeHash,
-        exp,
-      });
-      return apiSuccess({
-        challengeToken,
-        phoneMasked: maskPhone(phoneE164),
-        expiresAt: new Date(Number(exp)).toISOString(),
-        ...(process.env.SURE_SAVINGS_ENV !== "PRODUCTION" ? { sandboxDemoOtp: code } : {}),
-      });
-    }
-
-    if (body?.action === "VERIFY_REGISTER_OTP") {
-      const input = VerifyPreauthOtpSchema.parse(body);
-      const phoneE164 = normalizePhoneE164(input.phone);
-      const check = verifyOtpEnvelope(input.challengeToken, "REGISTER_CHALLENGE");
-      if (!check.ok || check.payload.phone !== phoneE164) {
-        return apiError("OTP_EXPIRED", "OTP challenge is invalid or expired. Request a new code.");
-      }
-      const candidateHash = crypto
-        .createHash("sha256")
-        .update(`REGISTER:${phoneE164}:${input.otpCode.trim()}:${check.payload.nonce}`)
-        .digest("hex");
-      if (candidateHash !== check.payload.codeHash) {
-        return apiError("OTP_INVALID", "Invalid 6-digit OTP code.");
-      }
-      const verifiedPhoneToken = signOtpEnvelope({
-        purpose: "REGISTER_VERIFIED",
-        phone: phoneE164,
-        exp: String(Date.now() + 30 * 60 * 1000),
-      });
-      return apiSuccess({
-        verified: true,
-        phoneMasked: maskPhone(phoneE164),
-        verifiedPhoneToken,
-      });
     }
 
     // REG-10: Returning customer phone OTP login

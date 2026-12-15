@@ -12,6 +12,7 @@ interface EmergencyData {
     target_amount_paise: string | null;
     contribution_frequency: string | null;
     description: string | null;
+    funded_paise?: string;
   }>;
   availableEmergencyBalancePaise: string;
   history: Array<{
@@ -36,8 +37,10 @@ export default function EmergencyFundPage() {
   const [data, setData] = useState<EmergencyData | null>(null);
   const [pocketName, setPocketName] = useState("");
   const [targetRupees, setTargetRupees] = useState("");
+  const [fundOnCreate, setFundOnCreate] = useState(true);
   const [pocketDesc, setPocketDesc] = useState("");
   const [selectedPocket, setSelectedPocket] = useState("");
+  const [addRupees, setAddRupees] = useState("");
   const [withdrawRupees, setWithdrawRupees] = useState("");
   const [withdrawReason, setWithdrawReason] = useState("");
 
@@ -65,13 +68,16 @@ export default function EmergencyFundPage() {
   async function createPocket(e: React.FormEvent) {
     e.preventDefault();
     setMsg(null);
+    const amountPaiseStr = targetRupees ? parseDecimalRupeesToPaise(targetRupees).toString() : undefined;
     const res = await fetch("/api/v1/emergency", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "CREATE_POCKET",
         pocketName,
-        targetAmountPaise: targetRupees ? parseDecimalRupeesToPaise(targetRupees).toString() : undefined,
+        targetAmountPaise: amountPaiseStr,
+        initialFundingPaise: fundOnCreate && amountPaiseStr ? amountPaiseStr : undefined,
+        fundReserveOnCreate: fundOnCreate,
         description: pocketDesc || undefined,
       }),
     });
@@ -80,10 +86,40 @@ export default function EmergencyFundPage() {
       setMsg(json.error?.message ?? "Failed.");
       return;
     }
+    const createdId = json.data?.id;
+    if (createdId) setSelectedPocket(createdId);
     setPocketName("");
     setTargetRupees("");
     setPocketDesc("");
-    setMsg("Emergency reserve pocket created.");
+    setMsg(
+      json.data?.fundedAmountPaise
+        ? `Created "${json.data.pocket_name}" and added ${formatInrPaise(json.data.fundedAmountPaise)} to your Available Emergency Reserve.`
+        : "Emergency reserve pocket created.",
+    );
+    await refresh();
+  }
+
+  async function addFundsToPocket(pocketId: string, amountPaise: string, customLabel?: string) {
+    setMsg(null);
+    const res = await fetch("/api/v1/emergency", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "ADD_EMERGENCY_FUNDS",
+        pocketId,
+        amountPaise,
+      }),
+    });
+    const json = await res.json();
+    if (!json.success) {
+      setMsg(json.error?.message ?? "Failed to add emergency reserve.");
+      return;
+    }
+    setAddRupees("");
+    setMsg(
+      customLabel ||
+        `Added ${formatInrPaise(amountPaise)} to ${json.data.pocketName}. Available Emergency Reserve updated.`,
+    );
     await refresh();
   }
 
@@ -240,8 +276,31 @@ export default function EmergencyFundPage() {
                         {p.target_amount_paise
                           ? `Target: ${formatInrPaise(p.target_amount_paise)}`
                           : "Open reserve target"}
+                        {" · "}
+                        <span className="font-semibold text-[#292f21]">
+                          Added to Reserve: {formatInrPaise(p.funded_paise ?? "0")}
+                        </span>
                       </p>
                       {p.description && <p className="mt-1 text-[11px] text-[#686c68]">{p.description}</p>}
+                      {p.target_amount_paise &&
+                        BigInt(p.target_amount_paise) > BigInt(p.funded_paise ?? "0") && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void addFundsToPocket(
+                                p.id,
+                                (BigInt(p.target_amount_paise!) - BigInt(p.funded_paise ?? "0")).toString(),
+                              )
+                            }
+                            className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#292f21] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#485735]"
+                          >
+                            + Add{" "}
+                            {formatInrPaise(
+                              (BigInt(p.target_amount_paise) - BigInt(p.funded_paise ?? "0")).toString(),
+                            )}{" "}
+                            to Reserve
+                          </button>
+                        )}
                     </div>
                     <div className="flex items-center gap-1">
                       <button
@@ -275,7 +334,66 @@ export default function EmergencyFundPage() {
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!selectedPocket || !addRupees) return;
+            void addFundsToPocket(selectedPocket, parseDecimalRupeesToPaise(addRupees).toString());
+          }}
+          className="space-y-3 rounded-2xl border border-black/10 bg-white p-6 shadow-sm"
+        >
+          <h2 className="text-base font-semibold">Add Money to Emergency Reserve</h2>
+          <select
+            value={selectedPocket}
+            onChange={(e) => setSelectedPocket(e.target.value)}
+            aria-label="Pocket to fund"
+            disabled={!hasPockets}
+            className="w-full rounded-xl border border-black/15 px-3 py-2 text-xs disabled:opacity-50"
+          >
+            {!hasPockets ? (
+              <option value="">Create an emergency pocket first</option>
+            ) : (
+              data?.pockets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.pocket_name}
+                </option>
+              ))
+            )}
+          </select>
+          <div className="flex flex-wrap gap-1.5">
+            {[20, 100, 500, 1000].map((amt) => (
+              <button
+                key={amt}
+                type="button"
+                disabled={!hasPockets}
+                onClick={() => selectedPocket && void addFundsToPocket(selectedPocket, String(amt * 100))}
+                className="rounded-full border border-[#485735]/30 bg-[#f4fdf6] px-2.5 py-1 text-[11px] font-semibold text-[#292f21] hover:bg-[#e5f3df] disabled:opacity-45"
+              >
+                +₹{amt}
+              </button>
+            ))}
+          </div>
+          <input
+            type="number"
+            min="1"
+            step="0.01"
+            required
+            value={addRupees}
+            onChange={(e) => setAddRupees(e.target.value)}
+            placeholder="Custom amount to add (₹)"
+            aria-label="Add emergency amount in rupees"
+            className="w-full rounded-xl border border-black/15 px-3 py-2 font-mono text-xs"
+          />
+          <button
+            type="submit"
+            disabled={!hasPockets}
+            className="w-full rounded-full bg-[#485735] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#292f21] disabled:opacity-45"
+          >
+            {addRupees ? `Add ₹${addRupees} to Reserve` : "Add to Emergency Reserve"}
+          </button>
+        </form>
+
         <form onSubmit={withdrawNow} className="space-y-3 rounded-2xl border border-black/10 bg-white p-6 shadow-sm">
           <h2 className="text-base font-semibold">Instant Emergency Withdrawal</h2>
           <select
@@ -337,9 +455,18 @@ export default function EmergencyFundPage() {
             step="0.01"
             value={targetRupees}
             onChange={(e) => setTargetRupees(e.target.value)}
-            placeholder="Optional target reserve (₹)"
+            placeholder="Reserve amount / target (₹)"
             className="w-full rounded-xl border border-black/15 px-3 py-2 font-mono text-xs"
           />
+          <label className="flex items-start gap-2 rounded-xl border border-[#485735]/20 bg-[#f4fdf6] p-2.5 text-[11px] text-[#292f21] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fundOnCreate}
+              onChange={(e) => setFundOnCreate(e.target.checked)}
+              className="mt-0.5 accent-[#485735]"
+            />
+            <span>Add this amount directly to Available Emergency Reserve on creation</span>
+          </label>
           <input
             value={pocketDesc}
             onChange={(e) => setPocketDesc(e.target.value)}
