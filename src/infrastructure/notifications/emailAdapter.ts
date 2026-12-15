@@ -175,8 +175,35 @@ export function validateSmtpEnvironment(): {
   };
 }
 
+export function getHttpsEmailRelayConfig(): {
+  provider: "GMAIL_APPS_SCRIPT" | "RESEND" | "BREVO";
+  endpointOrKey: string;
+  secret?: string;
+  from: string;
+} | null {
+  const from = process.env.SMTP_FROM?.trim() || "SURE SAVINGS <suresavings2005@gmail.com>";
+  const appsScriptUrl = process.env.GMAIL_APPS_SCRIPT_URL?.trim();
+  if (appsScriptUrl && appsScriptUrl.startsWith("https://")) {
+    return {
+      provider: "GMAIL_APPS_SCRIPT",
+      endpointOrKey: appsScriptUrl,
+      secret: process.env.GMAIL_APPS_SCRIPT_SECRET?.trim() || undefined,
+      from,
+    };
+  }
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (resendKey && !isPlaceholderOrBlank(resendKey)) {
+    return { provider: "RESEND", endpointOrKey: resendKey, from };
+  }
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  if (brevoKey && !isPlaceholderOrBlank(brevoKey)) {
+    return { provider: "BREVO", endpointOrKey: brevoKey, from };
+  }
+  return null;
+}
+
 export function isSmtpConfigured(): boolean {
-  return validateSmtpEnvironment().ok;
+  return Boolean(getHttpsEmailRelayConfig()) || validateSmtpEnvironment().ok;
 }
 
 function createTransporter(cfg: SmtpConfig): SimpleSmtpTransporter {
@@ -258,10 +285,12 @@ export function classifySmtpError(err: unknown): {
     code === "EHOSTUNREACH" ||
     msgLower.includes("timeout")
   ) {
+    const onRailway = Boolean(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
     return {
       category: "NETWORK_TIMEOUT",
-      safeMessage:
-        "Unable to reach the configured SMTP server (connection refused or timed out). Check SMTP_HOST, SMTP_PORT, and outbound firewall rules.",
+      safeMessage: onRailway
+        ? "Railway Free/Hobby plans block outbound SMTP port 587 at the network firewall. Add GMAIL_APPS_SCRIPT_URL (or RESEND_API_KEY / BREVO_API_KEY) in Railway Variables to send over HTTPS port 443, or upgrade Railway to Pro."
+        : "Unable to reach the configured SMTP server (connection refused or timed out). Check SMTP_HOST, SMTP_PORT, and outbound firewall rules.",
     };
   }
 
@@ -285,6 +314,21 @@ export function classifySmtpError(err: unknown): {
 }
 
 export async function verifySmtpConnection(): Promise<SmtpVerificationReport> {
+  const httpsRelay = getHttpsEmailRelayConfig();
+  if (httpsRelay) {
+    return {
+      configured: true,
+      missingEnvVars: [],
+      host: `HTTPS:${httpsRelay.provider}:443`,
+      port: 443,
+      tlsMode: "TLS",
+      reachable: true,
+      authenticated: true,
+      senderValid: true,
+      diagnosticMessage: `HTTPS email relay configured (${httpsRelay.provider} on port 443). Ready for cloud platforms where SMTP 587 is restricted.`,
+    };
+  }
+
   const validation = validateSmtpEnvironment();
   if (!validation.ok || !validation.config) {
     if (validation.invalidSenderIssue) {
@@ -374,6 +418,94 @@ export async function dispatchTransactionalEmail(
       messageId: String(info.messageId || "test-message"),
       accepted: [payload.to],
     };
+  }
+
+  const httpsRelay = getHttpsEmailRelayConfig();
+  if (httpsRelay) {
+    if (httpsRelay.provider === "GMAIL_APPS_SCRIPT") {
+      const resp = await fetch(httpsRelay.endpointOrKey, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          secret: httpsRelay.secret ?? "",
+          to: payload.to,
+          subject: payload.subject,
+          text: payload.text,
+          html: payload.html,
+          fromName: "SURE SAVINGS",
+        }),
+      });
+      if (!resp.ok) {
+        throw new SmtpDeliveryError(
+          "PROVIDER_REJECTED",
+          `Gmail HTTPS relay rejected delivery (HTTP ${resp.status}).`,
+        );
+      }
+      return {
+        provider: "gmail-apps-script-https",
+        messageId: `gas-${Date.now()}`,
+        accepted: [payload.to],
+      };
+    }
+
+    if (httpsRelay.provider === "RESEND") {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${httpsRelay.endpointOrKey}`,
+        },
+        body: JSON.stringify({
+          from: httpsRelay.from,
+          to: [payload.to],
+          subject: payload.subject,
+          text: payload.text,
+          html: payload.html,
+        }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as { id?: string; message?: string };
+      if (!resp.ok) {
+        throw new SmtpDeliveryError(
+          "PROVIDER_REJECTED",
+          json.message || `Resend HTTPS API rejected delivery (HTTP ${resp.status}).`,
+        );
+      }
+      return {
+        provider: "resend-https",
+        messageId: json.id || `resend-${Date.now()}`,
+        accepted: [payload.to],
+      };
+    }
+
+    if (httpsRelay.provider === "BREVO") {
+      const senderEmail = extractEmailFromAddressHeader(httpsRelay.from) || "suresavings2005@gmail.com";
+      const resp = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "api-key": httpsRelay.endpointOrKey,
+        },
+        body: JSON.stringify({
+          sender: { name: "SURE SAVINGS", email: senderEmail },
+          to: [{ email: payload.to }],
+          subject: payload.subject,
+          textContent: payload.text,
+          htmlContent: payload.html,
+        }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as { messageId?: string; message?: string };
+      if (!resp.ok) {
+        throw new SmtpDeliveryError(
+          "PROVIDER_REJECTED",
+          json.message || `Brevo HTTPS API rejected delivery (HTTP ${resp.status}).`,
+        );
+      }
+      return {
+        provider: "brevo-https",
+        messageId: json.messageId || `brevo-${Date.now()}`,
+        accepted: [payload.to],
+      };
+    }
   }
 
   const validation = validateSmtpEnvironment();

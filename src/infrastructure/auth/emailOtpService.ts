@@ -7,6 +7,7 @@ import { normalizeEmailAddress } from "./phone";
 import {
   buildEmailOtpTemplate,
   dispatchTransactionalEmail,
+  getHttpsEmailRelayConfig,
   SmtpDeliveryError,
   validateSmtpEnvironment,
 } from "../notifications/emailAdapter";
@@ -170,8 +171,8 @@ export async function sendEmailOtpChallenge(params: {
     };
   }
 
-  // Fail fast before creating challenges or counting cooldown when SMTP credentials are absent/invalid outside test mode
-  if (process.env.NODE_ENV !== "test") {
+  // Fail fast before creating challenges or counting cooldown when neither HTTPS relay nor SMTP is configured
+  if (process.env.NODE_ENV !== "test" && !getHttpsEmailRelayConfig()) {
     const smtpCheck = validateSmtpEnvironment();
     if (!smtpCheck.ok) {
       return {
