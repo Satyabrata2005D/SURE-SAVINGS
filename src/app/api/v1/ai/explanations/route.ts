@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiSuccess } from "@/contracts/api";
 import { withUserContext } from "@/infrastructure/db/client";
+import { loadNormalizedCustomerCashflow } from "@/infrastructure/db/cashflowQueries";
 import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
 import { computeAndSnapshotSixBalances } from "@/infrastructure/ledger/ledgerService";
 import { calculateDynamicTarget } from "@/domain/goals/engine";
@@ -51,12 +52,6 @@ export async function POST(req: NextRequest) {
          FROM savings_goals WHERE user_id = $1 AND status IN ('ACTIVE','EXTENDED') AND archived_at IS NULL`,
         [auth.customer.userId],
       );
-      const incRes = await tx.query<{ total: string }>(`SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM income_entries WHERE user_id = $1`, [auth.customer.userId]);
-      const expRes = await tx.query<{ total: string }>(`SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM essential_expense_profiles WHERE user_id = $1 AND archived_at IS NULL`, [auth.customer.userId]);
-      const affRes = await tx.query<{ committed_obligations_paise: string; protected_cash_floor_paise: string; period_days: number }>(
-        `SELECT committed_obligations_paise::TEXT, protected_cash_floor_paise::TEXT, period_days FROM affordability_profiles WHERE user_id = $1`,
-        [auth.customer.userId],
-      );
       const recRes = await tx.query<{ total: string }>(
         `SELECT COALESCE(SUM(ri.outstanding_amount_paise),0)::TEXT AS total
          FROM receivable_installments ri
@@ -64,8 +59,8 @@ export async function POST(req: NextRequest) {
          WHERE ra.user_id = $1 AND ra.archived_at IS NULL`,
         [auth.customer.userId],
       );
-
-      const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      const cf = await loadNormalizedCustomerCashflow(tx, auth.customer.userId);
+      const istToday = cf.istToday;
       const todayMs = new Date(`${istToday}T00:00:00Z`).getTime();
       const activeGoals = [];
 
@@ -86,11 +81,13 @@ export async function POST(req: NextRequest) {
           goalTargetPaise: BigInt(g.target_amount_paise),
           eligibleSavingsPaise: eligible,
           remainingDays,
-          incomePeriodPaise: BigInt(incRes.rows[0]?.total ?? "0"),
-          essentialExpensesPaise: BigInt(expRes.rows[0]?.total ?? "0"),
-          committedObligationsPaise: BigInt(affRes.rows[0]?.committed_obligations_paise ?? "0"),
-          protectedCashFloorPaise: BigInt(affRes.rows[0]?.protected_cash_floor_paise ?? "0"),
-          periodDays: affRes.rows[0]?.period_days ?? 30,
+          incomePeriodPaise: cf.periodIncomePaise,
+          essentialExpensesPaise: cf.normalizedExpensesPaise,
+          committedObligationsPaise: cf.committedObligationsPaise,
+          protectedCashFloorPaise: cf.protectedCashFloorPaise,
+          periodDays: cf.periodDays,
+          savingRateBasisPoints: cf.effectiveSavingRateBps,
+          allowDynamicPolicyRate: true,
         });
         activeGoals.push({
           goalName: g.goal_name,

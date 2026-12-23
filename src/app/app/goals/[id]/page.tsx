@@ -27,7 +27,8 @@ interface CategoryRow {
   priority_tier: "ESSENTIAL" | "IMPORTANT" | "DESIRABLE" | null;
   is_bill_linked: boolean;
   bill_due_date: string | null;
-  allocated_amount_paise: string;
+  allocated_amount_paise?: string;
+  allocatedAmountPaise?: string;
 }
 
 interface CalendarDayEntry {
@@ -165,7 +166,9 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
       setExtendDate(payload.goal.end_date);
       const drafts: Record<string, string> = {};
       for (const c of payload.categories) {
-        drafts[c.id] = (Number(c.allocated_amount_paise) / 100).toString();
+        const rawPaise = c.allocatedAmountPaise ?? c.allocated_amount_paise ?? "0";
+        const parsed = Number(rawPaise);
+        drafts[c.id] = Number.isFinite(parsed) ? (parsed / 100).toString() : "0";
       }
       setLeafDrafts(drafts);
       const leaves = payload.categories.filter(

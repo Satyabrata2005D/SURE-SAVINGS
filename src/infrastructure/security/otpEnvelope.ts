@@ -1,7 +1,17 @@
 import crypto from "node:crypto";
 
-const OTP_HMAC_SECRET =
-  process.env.SESSION_SECRET || "sure-savings-local-otp-hmac-key-2026";
+const DEV_FALLBACK_OTP_KEY = "sure-savings-local-otp-hmac-key-2026";
+
+function getOtpHmacSecret(): string {
+  const configured = process.env.OTP_HMAC_SECRET || process.env.SESSION_SECRET;
+  if (configured && configured.length >= 16) return configured;
+  if (process.env.SURE_SAVINGS_ENV?.toUpperCase() === "PRODUCTION") {
+    throw new Error(
+      "SECURITY_CONFIG_ERROR: OTP_HMAC_SECRET or SESSION_SECRET (min 16 chars) must be configured in PRODUCTION.",
+    );
+  }
+  return DEV_FALLBACK_OTP_KEY;
+}
 
 export function normalizePhoneE164(raw: string): string {
   const digits = raw.replace(/\D/g, "");
@@ -10,7 +20,7 @@ export function normalizePhoneE164(raw: string): string {
 
 export function signOtpEnvelope(payload: Record<string, string>): string {
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", OTP_HMAC_SECRET).update(encoded).digest("base64url");
+  const sig = crypto.createHmac("sha256", getOtpHmacSecret()).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
@@ -21,7 +31,7 @@ export function verifyOtpEnvelope(
   const [encoded, sig] = token.split(".");
   if (!encoded || !sig) return { ok: false };
   const expectedSig = crypto
-    .createHmac("sha256", OTP_HMAC_SECRET)
+    .createHmac("sha256", getOtpHmacSecret())
     .update(encoded)
     .digest("base64url");
   const sigBuf = Buffer.from(sig, "utf8");

@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { apiError, apiSuccess, IsoDateSchema, PositivePaiseStringSchema } from "@/contracts/api";
 import { withUserContext } from "@/infrastructure/db/client";
 import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
-import { addBusinessDaysUtc, calculateUnlockImpactPreview } from "@/domain/commitments/engine";
+import { addBusinessDaysIst, calculateUnlockImpactPreview } from "@/domain/commitments/engine";
 import { evaluateAffordability } from "@/domain/affordability/engine";
 import { computeAndSnapshotSixBalances, ensureUserLedgerBooks, postBalancedJournalInTx } from "@/infrastructure/ledger/ledgerService";
 import { appendAuditLog } from "@/infrastructure/security/audit";
@@ -263,8 +263,8 @@ export async function POST(req: NextRequest) {
         }
 
         const now = new Date();
-        const reviewDeadline = addBusinessDaysUtc(now, 1);
-        const slaDeadline = addBusinessDaysUtc(now, 3);
+        const reviewDeadline = addBusinessDaysIst(now, 1);
+        const slaDeadline = addBusinessDaysIst(now, 3);
         const coolingCompleted = input.isMedicalEmergency
           ? now
           : new Date(now.getTime() + cm.cooling_off_seconds * 1000);

@@ -35,6 +35,6 @@ export function initiateTokenizedKycSession(params: {
     providerTokenReference: tokenRef,
     maskedIdentifier: maskAadhaarOrId(params.referenceHint),
     status: "UNDER_REVIEW",
-    redirectUrl: `/app/profile/identity?case=${encodeURIComponent(caseRef)}`,
+    redirectUrl: `/app/settings?case=${encodeURIComponent(caseRef)}`,
   };
 }

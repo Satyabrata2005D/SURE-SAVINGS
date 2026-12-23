@@ -200,7 +200,7 @@ export default function GoalsListPage() {
               type="submit"
               className="inline-flex items-center gap-1.5 rounded-full bg-[#1e1e1c] px-5 py-2.5 font-semibold text-white hover:bg-[#292f21]"
             >
-              CREATE YOUR FIRST GOAL
+              {goals.length === 0 ? "Create Your First Goal" : "Create Goal"}
             </button>
           </div>
         </form>

@@ -2,10 +2,23 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, apiSuccess, IsoDateSchema, PaiseStringSchema } from "@/contracts/api";
 import { withUserContext } from "@/infrastructure/db/client";
+import { loadNormalizedCustomerCashflow } from "@/infrastructure/db/cashflowQueries";
 import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
 import { buildAllocationTree, validateGoalAllocation } from "@/domain/allocations/validator";
-import { calculateDynamicTarget, evaluateGoalTermOnFinalDate } from "@/domain/goals/engine";
-import { computeRecoveryOptions, evaluateAffordability, priorityFill } from "@/domain/affordability/engine";
+import {
+  buildExactDailySchedule,
+  calculateDynamicTarget,
+  evaluateGoalTermOnFinalDate,
+  evaluateStreakAndGraceDays,
+  resolveCalendarDayStatus,
+} from "@/domain/goals/engine";
+import {
+  computeCatchUpPlan,
+  computeRecoveryOptions,
+  evaluateAffordability,
+  priorityFill,
+  projectSinkingFundTarget,
+} from "@/domain/affordability/engine";
 import { appendAuditLog } from "@/infrastructure/security/audit";
 
 const LifecycleActionSchema = z.discriminatedUnion("action", [
@@ -124,22 +137,45 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     );
     const dyn = calculateDynamicTarget(targetPaise, eligible, remainingDays);
 
-    const incRes = await tx.query<{ total: string }>(`SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM income_entries WHERE user_id = $1`, [auth.customer.userId]);
-    const expRes = await tx.query<{ total: string }>(`SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM essential_expense_profiles WHERE user_id = $1 AND archived_at IS NULL`, [auth.customer.userId]);
-    const affRes = await tx.query<{ committed_obligations_paise: string; protected_cash_floor_paise: string; period_days: number }>(
-      `SELECT committed_obligations_paise::TEXT, protected_cash_floor_paise::TEXT, period_days FROM affordability_profiles WHERE user_id = $1`,
-      [auth.customer.userId],
-    );
+    const cf = await loadNormalizedCustomerCashflow(tx, auth.customer.userId);
     const aff = evaluateAffordability({
       goalTargetPaise: targetPaise,
       eligibleSavingsPaise: eligible,
       remainingDays,
-      incomePeriodPaise: BigInt(incRes.rows[0]?.total ?? "0"),
-      essentialExpensesPaise: BigInt(expRes.rows[0]?.total ?? "0"),
-      committedObligationsPaise: BigInt(affRes.rows[0]?.committed_obligations_paise ?? "0"),
-      protectedCashFloorPaise: BigInt(affRes.rows[0]?.protected_cash_floor_paise ?? "0"),
-      periodDays: affRes.rows[0]?.period_days ?? 30,
+      incomePeriodPaise: cf.periodIncomePaise,
+      essentialExpensesPaise: cf.normalizedExpensesPaise,
+      committedObligationsPaise: cf.committedObligationsPaise,
+      protectedCashFloorPaise: cf.protectedCashFloorPaise,
+      periodDays: cf.periodDays,
+      savingRateBasisPoints: cf.effectiveSavingRateBps,
+      allowDynamicPolicyRate: true,
     });
+    const catchUp = computeCatchUpPlan(dyn.remainingPaise, remainingDays, aff.affordableDailyPaise);
+    const exactSchedulePreview = buildExactDailySchedule(dyn.remainingPaise, Math.min(remainingDays, 30))
+      .slice(0, 7)
+      .map((p) => p.toString());
+    const sinkingFund =
+      remainingDays >= 180
+        ? projectSinkingFundTarget({ nominalTargetPaise: targetPaise, days: remainingDays })
+        : null;
+
+    const dailyTotals = new Map<string, bigint>();
+    for (const row of cal.rows) {
+      const dt = String(row.entry_date);
+      dailyTotals.set(dt, (dailyTotals.get(dt) ?? 0n) + BigInt(String(row.amount_paise)));
+    }
+    const dayStatuses = Array.from(dailyTotals.entries()).map(([date, total]) => ({
+      date,
+      status: resolveCalendarDayStatus({
+        goalCompleted: dyn.completed,
+        goalPaused: String(goal.status) === "PAUSED",
+        isPastOrEndedLocalDay: date < cf.istToday,
+        isFutureLocalDay: date > cf.istToday,
+        recordedEligiblePaise: total,
+        dailyTargetPaise: dyn.requiredDailyPaise,
+      }),
+    }));
+    const streak = evaluateStreakAndGraceDays(dayStatuses, 2);
 
     const termEval = evaluateGoalTermOnFinalDate({
       targetPaise,
@@ -174,11 +210,34 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         remainingPaise: dyn.remainingPaise.toString(),
         remainingDays: dyn.remainingDays,
         requiredDailyPaise: dyn.requiredDailyPaise.toString(),
+        requiredDailyPaiseOrNull: dyn.requiredDailyPaiseOrNull?.toString() ?? null,
+        overdueShortfallPaise: dyn.overdueShortfallPaise.toString(),
+        statusSummary: dyn.statusSummary,
         affordableDailyPaise: aff.affordableDailyPaise.toString(),
         recommendedDailyPaise: aff.recommendedDailyPaise.toString(),
         dailyGapPaise: aff.dailyGapPaise.toString(),
+        appliedSavingRateBps: aff.appliedSavingRateBps.toString(),
         feasibility: aff.feasibility,
       },
+      catchUpPlan: {
+        rawRequiredDailyPaise: catchUp.rawRequiredDailyPaise.toString(),
+        cappedCatchUpDailyPaise: catchUp.cappedCatchUpDailyPaise.toString(),
+        isSpikeCapped: catchUp.isSpikeCapped,
+        capMultiplierBps: catchUp.capMultiplierBps.toString(),
+        minExtensionDays: catchUp.minExtensionDays,
+      },
+      exactSchedulePreviewPaise: exactSchedulePreview,
+      sinkingFundProjection: sinkingFund
+        ? {
+            ...sinkingFund,
+            nominalTargetPaise: sinkingFund.nominalTargetPaise.toString(),
+            inflationAdjustedTargetPaise: sinkingFund.inflationAdjustedTargetPaise.toString(),
+            estimatedDailyContributionPaise: sinkingFund.estimatedDailyContributionPaise.toString(),
+            estimatedMonthlyContributionPaise: sinkingFund.estimatedMonthlyContributionPaise.toString(),
+            estimatedYieldEarnedPaise: sinkingFund.estimatedYieldEarnedPaise.toString(),
+          }
+        : null,
+      streak,
       termEvaluation: {
         outcome: termEval.outcome,
         remainingShortfallPaise: termEval.remainingShortfallPaise.toString(),

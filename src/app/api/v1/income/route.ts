@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, apiSuccess, IsoDateSchema, PaiseStringSchema } from "@/contracts/api";
 import { withUserContext } from "@/infrastructure/db/client";
+import { loadNormalizedCustomerCashflow } from "@/infrastructure/db/cashflowQueries";
 import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
 import { evaluateAffordability } from "@/domain/affordability/engine";
 
@@ -128,8 +129,7 @@ export async function GET() {
       [auth.customer.userId],
     );
 
-    const totalIncomePaise = entries.rows.reduce((sum, r) => sum + BigInt(String(r.amount_paise)), 0n);
-    const totalExpensesPaise = expenses.rows.reduce((sum, r) => sum + BigInt(String(r.amount_paise)), 0n);
+    const cf = await loadNormalizedCustomerCashflow(tx, auth.customer.userId);
     const profile = aff.rows[0] ?? {
       committed_obligations_paise: "0",
       protected_cash_floor_paise: "0",
@@ -140,12 +140,14 @@ export async function GET() {
     const summary = evaluateAffordability({
       goalTargetPaise: 0n,
       eligibleSavingsPaise: 0n,
-      remainingDays: profile.period_days,
-      incomePeriodPaise: totalIncomePaise,
-      essentialExpensesPaise: totalExpensesPaise,
-      committedObligationsPaise: BigInt(profile.committed_obligations_paise),
-      protectedCashFloorPaise: BigInt(profile.protected_cash_floor_paise),
-      periodDays: profile.period_days,
+      remainingDays: cf.periodDays,
+      incomePeriodPaise: cf.periodIncomePaise,
+      essentialExpensesPaise: cf.normalizedExpensesPaise,
+      committedObligationsPaise: cf.committedObligationsPaise,
+      protectedCashFloorPaise: cf.protectedCashFloorPaise,
+      periodDays: cf.periodDays,
+      savingRateBasisPoints: cf.effectiveSavingRateBps,
+      allowDynamicPolicyRate: true,
     });
 
     return {
@@ -153,16 +155,43 @@ export async function GET() {
       entries: entries.rows,
       expenses: expenses.rows,
       affordabilityProfile: profile,
+      window: {
+        startDate: cf.windowStartDate,
+        endDate: cf.windowEndDate,
+        periodDays: cf.periodDays,
+      },
+      safeIncome: {
+        meanPaise: cf.safeIncome.meanPaise.toString(),
+        stdDevPaise: cf.safeIncome.stdDevPaise.toString(),
+        p25Paise: cf.safeIncome.p25Paise.toString(),
+        safeBaselinePaise: cf.safeIncome.safeBaselinePaise.toString(),
+        windfallAboveSafePaise: cf.safeIncome.windfallAboveSafePaise.toString(),
+        recommendedWindfallSavePaise: cf.safeIncome.recommendedWindfallSavePaise.toString(),
+        volatilityTier: cf.safeIncome.volatilityTier,
+        volatilityRatioBps: cf.safeIncome.volatilityRatioBps.toString(),
+      },
+      dynamicRate: {
+        recommendedRateBps: cf.dynamicRate.recommendedRateBps.toString(),
+        appliedRateBps: cf.effectiveSavingRateBps.toString(),
+        emergencyRunwayMonthsTenths: cf.dynamicRate.emergencyRunwayMonthsTenths,
+        emergencyAllocationShareBps: cf.dynamicRate.emergencyAllocationShareBps.toString(),
+        goalAllocationShareBps: cf.dynamicRate.goalAllocationShareBps.toString(),
+        runwayStatus: cf.dynamicRate.runwayStatus,
+        rationale: cf.dynamicRate.rationale,
+      },
       totals: {
-        totalIncomePaise: totalIncomePaise.toString(),
+        totalIncomePaise: cf.periodIncomePaise.toString(),
+        lifetimeIncomePaise: cf.lifetimeIncomePaise.toString(),
         expectedSourcesPaise: sources.rows
           .reduce((sum, r) => sum + BigInt(String(r.expected_amount_paise ?? "0")), 0n)
           .toString(),
-        totalExpensesPaise: totalExpensesPaise.toString(),
+        totalExpensesPaise: cf.normalizedExpensesPaise.toString(),
+        rawExpensesPaise: cf.rawExpensesPaise.toString(),
         availableBeforeOptionalSavingsPaise: summary.availableBeforeOptionalSavingsPaise.toString(),
         availableSurplusPaise: summary.availableSurplusPaise.toString(),
         savingCeilingPaise: summary.savingCeilingPaise.toString(),
         affordableDailyPaise: summary.affordableDailyPaise.toString(),
+        appliedSavingRateBps: summary.appliedSavingRateBps.toString(),
         hasIncomeInputs: sources.rows.length > 0 || entries.rows.length > 0,
         hasExpenseInputs: expenses.rows.length > 0,
       },

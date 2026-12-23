@@ -17,6 +17,7 @@ import { Calculator, ShieldCheck, Sliders, TrendingUp } from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
 import { SignalBandChart } from "@/components/charts/SignalBandChart";
 import { RiveStatePulseBadge } from "@/components/motion/RiveStatePulseBadge";
+import { PlanningInsightsPanel } from "@/components/planning/PlanningInsightsPanel";
 
 const PortalHeroHabitat3D = dynamic(
   () => import("@/components/three/PortalHeroHabitat3D").then((m) => m.PortalHeroHabitat3D),
@@ -449,12 +450,7 @@ export default function AnalyticsAndWhatIfPage() {
         <section className="lg:col-span-6 rounded-[24px] bg-white border border-[rgba(30,30,28,0.09)] p-6 shadow-[var(--ss-shadow-card)] space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-normal text-[#1e1e1c]">Reality Check &amp; Recovery Paths</h2>
-            {!simResult && (
-            <p className="rounded-xl border border-dashed border-black/15 bg-[#f7f7f5] p-5 text-center text-xs text-[#585c58]">
-              No What-If simulation loaded yet. Add your income, expenses, cash floor, and goal figures on the left, then click Run What-If Forecast.
-            </p>
-          )}
-          {simResult && (
+            {simResult && (
               <span
                 className={`rounded-full px-3 py-1 text-xs font-medium ${
                   simResult.realityCheck.isRealisticAtCurrentPace
@@ -552,6 +548,9 @@ export default function AnalyticsAndWhatIfPage() {
           )}
         </section>
       </div>
+
+      {/* Upgraded Planning Insights: Windowed Cashflow, Safe Income, Emergency Runway, Portfolio Allocator, Sinking Fund & UPI Link */}
+      <PlanningInsightsPanel />
     </div>
   );
 }

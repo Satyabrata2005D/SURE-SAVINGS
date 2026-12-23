@@ -4,8 +4,10 @@
   "private": true,
   "description": "SURE SAVINGS (Smart Income Buffer) — Cinematic Fintech Platform & Double-Entry Ledger Architecture",
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "next build",
+    "dev": "next dev --webpack",
+    "dev:turbopack": "next dev --turbopack",
+    "build": "next build --webpack",
+    "build:turbopack": "next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

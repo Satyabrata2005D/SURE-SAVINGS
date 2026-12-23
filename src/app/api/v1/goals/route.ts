@@ -2,9 +2,10 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, apiSuccess, IsoDateSchema, PaiseStringSchema } from "@/contracts/api";
 import { withUserContext } from "@/infrastructure/db/client";
+import { loadNormalizedCustomerCashflow } from "@/infrastructure/db/cashflowQueries";
 import { getIdempotencyKey, handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
 import { calculateDynamicTarget } from "@/domain/goals/engine";
-import { evaluateAffordability } from "@/domain/affordability/engine";
+import { evaluateAffordability, evaluatePortfolioAffordability } from "@/domain/affordability/engine";
 import { appendAuditLog } from "@/infrastructure/security/audit";
 import { beginIdempotentOperation, completeIdempotentOperation } from "@/infrastructure/security/idempotency";
 
@@ -58,32 +59,11 @@ export async function GET() {
       [auth.customer.userId],
     );
 
-    const incRes = await tx.query<{ total: string }>(
-      `SELECT COALESCE(SUM(amount_paise), 0)::TEXT AS total FROM income_entries WHERE user_id = $1`,
-      [auth.customer.userId],
-    );
-    const expRes = await tx.query<{ total: string }>(
-      `SELECT COALESCE(SUM(amount_paise), 0)::TEXT AS total FROM essential_expense_profiles WHERE user_id = $1 AND archived_at IS NULL`,
-      [auth.customer.userId],
-    );
-    const affRes = await tx.query<{
-      committed_obligations_paise: string;
-      protected_cash_floor_paise: string;
-      period_days: number;
-    }>(
-      `SELECT committed_obligations_paise::TEXT, protected_cash_floor_paise::TEXT, period_days FROM affordability_profiles WHERE user_id = $1`,
-      [auth.customer.userId],
-    );
-
-    const incomeTotal = BigInt(incRes.rows[0]?.total ?? "0");
-    const expenseTotal = BigInt(expRes.rows[0]?.total ?? "0");
-    const obligations = BigInt(affRes.rows[0]?.committed_obligations_paise ?? "0");
-    const cashFloor = BigInt(affRes.rows[0]?.protected_cash_floor_paise ?? "0");
-    const periodDays = affRes.rows[0]?.period_days ?? 30;
-    const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-    const todayMs = new Date(`${istToday}T00:00:00Z`).getTime();
+    const cf = await loadNormalizedCustomerCashflow(tx, auth.customer.userId);
+    const todayMs = new Date(`${cf.istToday}T00:00:00Z`).getTime();
 
     const goals = [];
+    const portfolioInputs = [];
     for (const g of goalsRes.rows) {
       const sums = await tx.query<{ reported: string; verified: string }>(
         `SELECT
@@ -111,12 +91,24 @@ export async function GET() {
         goalTargetPaise: target,
         eligibleSavingsPaise: eligible,
         remainingDays,
-        incomePeriodPaise: incomeTotal,
-        essentialExpensesPaise: expenseTotal,
-        committedObligationsPaise: obligations,
-        protectedCashFloorPaise: cashFloor,
-        periodDays,
+        incomePeriodPaise: cf.periodIncomePaise,
+        essentialExpensesPaise: cf.normalizedExpensesPaise,
+        committedObligationsPaise: cf.committedObligationsPaise,
+        protectedCashFloorPaise: cf.protectedCashFloorPaise,
+        periodDays: cf.periodDays,
+        savingRateBasisPoints: cf.effectiveSavingRateBps,
+        allowDynamicPolicyRate: true,
       });
+
+      if (g.status === "ACTIVE" || g.status === "DRAFT") {
+        portfolioInputs.push({
+          goalId: g.id,
+          goalName: g.goal_name,
+          priorityRank: g.priority_rank ?? 50,
+          remainingPaise: dyn.remainingPaise,
+          remainingDays: dyn.remainingDays,
+        });
+      }
 
       goals.push({
         id: g.id,
@@ -139,15 +131,48 @@ export async function GET() {
           remainingPaise: dyn.remainingPaise.toString(),
           remainingDays: dyn.remainingDays,
           requiredDailyPaise: dyn.requiredDailyPaise.toString(),
+          requiredDailyPaiseOrNull: dyn.requiredDailyPaiseOrNull?.toString() ?? null,
+          overdueShortfallPaise: dyn.overdueShortfallPaise.toString(),
+          statusSummary: dyn.statusSummary,
           affordableDailyPaise: aff.affordableDailyPaise.toString(),
           recommendedDailyPaise: aff.recommendedDailyPaise.toString(),
           dailyGapPaise: aff.dailyGapPaise.toString(),
+          appliedSavingRateBps: aff.appliedSavingRateBps.toString(),
           feasibility: aff.feasibility,
         },
       });
     }
 
-    return { goals };
+    const sharedAff = evaluateAffordability({
+      goalTargetPaise: 0n,
+      eligibleSavingsPaise: 0n,
+      remainingDays: cf.periodDays,
+      incomePeriodPaise: cf.periodIncomePaise,
+      essentialExpensesPaise: cf.normalizedExpensesPaise,
+      committedObligationsPaise: cf.committedObligationsPaise,
+      protectedCashFloorPaise: cf.protectedCashFloorPaise,
+      periodDays: cf.periodDays,
+      savingRateBasisPoints: cf.effectiveSavingRateBps,
+      allowDynamicPolicyRate: true,
+    });
+    const portfolio = evaluatePortfolioAffordability(sharedAff.affordableDailyPaise, portfolioInputs);
+
+    return {
+      goals,
+      portfolio: {
+        totalRequiredDailyPaise: portfolio.totalRequiredDailyPaise.toString(),
+        sharedAffordableDailyPaise: portfolio.sharedAffordableDailyPaise.toString(),
+        portfolioGapDailyPaise: portfolio.portfolioGapDailyPaise.toString(),
+        isPortfolioFeasible: portfolio.isPortfolioFeasible,
+        appliedSavingRateBps: cf.effectiveSavingRateBps.toString(),
+        allocations: portfolio.allocations.map((a) => ({
+          ...a,
+          requiredDailyPaise: a.requiredDailyPaise.toString(),
+          waterfallAllocatedDailyPaise: a.waterfallAllocatedDailyPaise.toString(),
+          weightedAllocatedDailyPaise: a.weightedAllocatedDailyPaise.toString(),
+        })),
+      },
+    };
   });
 
   return apiSuccess(data);

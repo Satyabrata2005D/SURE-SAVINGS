@@ -84,9 +84,18 @@ export function validateBalancedJournal(draft: JournalDraft): {
  * INV-05 / INV-06: Ensures self-reported savings and planned allocations never inflate verified custody balances.
  */
 export function assertSixBalanceSeparation(balances: SixBalanceTaxonomy): SixBalanceTaxonomy {
-  if (balances.availableEmergencyBalancePaise + balances.lockedCommitmentBalancePaise > balances.verifiedDepositedBalancePaise) {
-    // Note: verifiedDepositedBalance includes goal-verified, emergency-verified, and commitment-verified funds.
-    // Emergency + commitment verified balances are subsets or components of verified custody when Model B/Simulated custody is active.
+  const entries = Object.entries(balances) as Array<[keyof SixBalanceTaxonomy, MoneyPaise]>;
+  for (const [key, val] of entries) {
+    if (val < 0n) {
+      throw new Error(`LEDGER_SEPARATION_VIOLATION: Negative balance detected for ${key}: ${val.toString()}`);
+    }
+  }
+  const isolatedVerifiedTotal =
+    balances.availableEmergencyBalancePaise + balances.lockedCommitmentBalancePaise;
+  if (isolatedVerifiedTotal > balances.verifiedDepositedBalancePaise) {
+    throw new Error(
+      `LEDGER_SEPARATION_VIOLATION: Emergency (${balances.availableEmergencyBalancePaise}) + Locked Commitment (${balances.lockedCommitmentBalancePaise}) exceeds Verified Deposited Balance (${balances.verifiedDepositedBalancePaise}).`,
+    );
   }
   return balances;
 }

@@ -68,6 +68,14 @@ export async function GET() {
        ORDER BY created_at DESC LIMIT 5`,
       [auth.customer.userId],
     );
+    const auditRes = await tx.query<Record<string, unknown>>(
+      `SELECT id, action, resource_type, reason, occurred_at::TEXT
+       FROM audit_logs
+       WHERE customer_id = $1
+       ORDER BY occurred_at DESC
+       LIMIT 10`,
+      [auth.customer.userId],
+    );
     const row = pRes.rows[0];
     return {
       ...row,
@@ -77,6 +85,7 @@ export async function GET() {
       phoneEditable: true,
       kycHistory: kycRes.rows,
       latestKyc: kycRes.rows[0] ?? { status: "NOT_SUBMITTED" },
+      securityActivity: auditRes.rows,
     };
   });
 

@@ -28,6 +28,12 @@ export interface AuthenticatedAdmin {
   sessionId: string;
 }
 
+function shouldUseSecureCookies(): boolean {
+  if (process.env.COOKIE_SECURE === "false") return false;
+  if (process.env.COOKIE_SECURE === "true") return true;
+  return process.env.NODE_ENV === "production";
+}
+
 export async function createCustomerSession(params: {
   userId: string;
   deviceLabel?: string;
@@ -55,7 +61,7 @@ export async function createCustomerSession(params: {
     sameSite: "lax",
     path: "/",
     expires: expiresAt,
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
   });
 
   return { token, sessionId, expiresAt };
@@ -162,7 +168,7 @@ export async function createAdminSession(params: {
     sameSite: "strict",
     path: "/",
     expires: expiresAt,
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookies(),
   });
 
   return { token, sessionId, expiresAt };

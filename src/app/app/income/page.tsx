@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
 import { RiveStatePulseBadge } from "@/components/motion/RiveStatePulseBadge";
+import { CsvImportPanel } from "@/components/income/CsvImportPanel";
 
 interface IncomePayload {
   sources: Array<{
@@ -751,6 +752,12 @@ export default function IncomeAndAffordabilityPage() {
           </div>
         </div>
       </div>
+
+      {/* Local Browser-Only CSV Statement Import */}
+      <CsvImportPanel
+        defaultSourceId={data?.sources[0]?.id ?? ""}
+        onImported={refresh}
+      />
 
       {/* CUR-04: Setu Account Aggregator Sandbox Boundary */}
       <section className="rounded-2xl border border-black/10 bg-white p-6 shadow-sm">

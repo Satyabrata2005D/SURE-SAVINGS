@@ -45,8 +45,45 @@ export function maskEmail(email: string | null | undefined): string {
   return `${local.slice(0, 1)}•••@${domain}`;
 }
 
+// UIDAI Verhoeff checksum tables for exact 12-digit Aadhaar validation
+const VERHOEFF_D = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+  [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+  [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+  [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+];
+const VERHOEFF_P = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+  [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+  [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+  [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+];
+
+export function isValidVerhoeffAadhaar(digits: string): boolean {
+  if (!/^[2-9]\d{11}$/.test(digits)) return false;
+  let checksum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    const d = digits.charCodeAt(digits.length - 1 - i) - 48;
+    checksum = VERHOEFF_D[checksum][VERHOEFF_P[i % 8][d]];
+  }
+  return checksum === 0;
+}
+
 export function containsRawAadhaarNumber(text: string): boolean {
-  const digitsOnly = text.replace(/[\s-]/g, "");
+  // Exclude valid Indian E.164 mobile numbers (+91 followed by 10 digits starting with 6-9)
+  // so legitimate phone numbers never trigger false positives.
+  const withoutIndianPhones = text.replace(/\+91[\s-]?[6-9]\d{4}[\s-]?\d{5}\b/g, " ");
+  const digitsOnly = withoutIndianPhones.replace(/[\s-]/g, "");
   return /(?:^|\D)\d{12}(?:\D|$)/.test(digitsOnly);
 }
 
