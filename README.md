@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="public/brand/sure-savings-logo.png" alt="SURE SAVINGS Logo" width="108" />
+
 # SURE SAVINGS — Smart Income Buffer
 
 **Goal-Protected Personal Finance Platform, Irregular-Income Planning & Double-Entry Ledger Architecture**
@@ -37,6 +39,37 @@ Instead of relying on floating-point counters or flat monthly-salary assumptions
 | :--- | :--- | :--- |
 | **Model A — Tracking & Sandbox** | **Active** | Customer funds stay strictly in the customer's own bank account. In `DEVELOPMENT` / `STAGING`, deposit/withdrawal flows and Setu Account Aggregator observations run exclusively behind clearly labeled server-side sandbox adapters (`SimulatedCustodyProvider`, `SetuSandboxAdapter`). In `PRODUCTION`, custody **fails closed** to `TrackingOnlyProvider`. |
 | **Model B — Regulated Custody** | **Future Scope** | Live movement/custody of customer funds, production UPI autopay mandates, live Account Aggregator FIU telemetry, and live DigiLocker e-KYC remain gated behind partner onboarding, RBI classification, and legal compliance sign-off. |
+
+### Visual Preview & Six-Balance Isolation
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="public/textures/studio/hero-sanctuary.jpg" alt="Botanical Sanctuary Visual" width="260" /><br/><sub><b>Botanical Design Language</b><br/>Calm high-contrast palette (<code>#292F21</code> · <code>#485735</code> · <code>#F7F7F5</code>)</sub></td>
+    <td align="center" width="33%"><img src="public/textures/studio/moss-capsule.jpg" alt="Protected Savings Capsule" width="260" /><br/><sub><b>Isolated Savings Pockets</b><br/>Emergency liquidity separated from locked commitments</sub></td>
+    <td align="center" width="33%"><img src="public/textures/studio/lagoon-horizon.jpg" alt="Horizon Planning Visual" width="260" /><br/><sub><b>Long-Term Forecasting</b><br/>Inflation &amp; yield sinking-fund projections</sub></td>
+  </tr>
+</table>
+
+```mermaid
+flowchart LR
+    subgraph Tracking["Tracking Tier (Never Inflates Verified Custody)"]
+        B1["1. Planned Allocation\nTarget & Category Plan"]
+        B2["2. Self-Reported Savings\nManual Calendar Entries"]
+        B3["3. Pending Deposit\nAwaiting Verification"]
+    end
+
+    subgraph Verified["Verified Tier (Double-Entry Ledger Enforced)"]
+        B4["4. Verified Deposited\nPosted Custody Mirror"]
+        B5["5. Available Emergency\nInstant Access · No Lock"]
+        B6["6. Locked Commitment\nDual-Control Release"]
+    end
+
+    B1 -.->|"Guides"| B2
+    B2 -.->|"Separate Provenance"| B4
+    B3 -->|"Verified Callback"| B4
+    B4 --- B5
+    B4 --- B6
+```
 
 ---
 
@@ -144,6 +177,16 @@ A runtime `schema_migrations` table records applied filenames and SHA-256 checks
 
 All monetary computations execute strictly in **`BigInt` integer paise** (`₹1.00 = 100n`), eliminating IEEE-754 floating-point drift.
 
+```mermaid
+flowchart LR
+    S1["1. Normalize\nRolling N-day Income &\nMixed Expense Cadences"]
+    S2["2. Safe Baseline\nI_safe = max(0, mu - 0.5*sigma)\n+ 50% Windfall Boost"]
+    S3["3. Surplus\nF = I_N - E_N - K\nU = max(0, F - C)"]
+    S4["4. Dynamic Rate\n70% Default · 40%-75%\nEmergency-Gated Q"]
+    S5["5. Shared Allocation\nWaterfall & Weighted Split\n1.20x Catch-Up Cap"]
+    S1 --> S2 --> S3 --> S4 --> S5
+```
+
 1. **Banker's (Half-to-Even) Rounding & Zero-Drift Schedules**
    - `divideRoundHalfEven(a, b)` rounds halfway ties to the nearest even integer (`100.5 → 100`, `101.5 → 102`).
    - `distributeRemainderPaise(R, D)` assigns $q + 1$ paise to the first $r = R \bmod D$ days and $q = \lfloor R/D \rfloor$ to the remaining $D - r$ days, guaranteeing $\sum_{i=1}^{D} s_i = R$.
@@ -158,12 +201,21 @@ All monetary computations execute strictly in **`BigInt` integer paise** (`₹1.
    $$T_{\text{affordable}} = \text{HalfEven}(Q,\; N), \qquad T_{\text{new}} = \text{HalfEven}\!\left(\max(0, G - S_{\text{eligible}}),\; D_{\text{rem}}\right)$$
    Default policy uses $r_{\text{bps}} = 7000$ (**70%**). Dynamic mode scales $r_{\text{bps}}$ within **`40%–75%`** based on volatility and emergency runway $\rho = B_{\text{emerg}} / E_{\text{month}}$:
 
-   | Emergency Runway ($\rho$) | Status | Suggested Split (Emergency / Goals) |
-   | :--- | :--- | :--- |
-   | `< 1.0 month` | `CRITICAL` | `60%` Emergency / `40%` Goals |
-   | `1.0 – 2.9 months` | `BUILDING` | `35%` Emergency / `65%` Goals |
-   | `3.0 – 5.9 months` | `HEALTHY` | `15%` Emergency / `85%` Goals |
-   | `≥ 6.0 months` | `STRONG` | `0%` Emergency / `100%` Goals |
+   | Emergency Runway ($\rho$) | Status | Emergency Share | Goals Share | Visual Split |
+   | :--- | :--- | :---: | :---: | :--- |
+   | `< 1.0 month` | `CRITICAL` | `60%` | `40%` | `██████░░░░` Emerg / Goals |
+   | `1.0 – 2.9 months` | `BUILDING` | `35%` | `65%` | `███▌░░░░░░` Emerg / Goals |
+   | `3.0 – 5.9 months` | `HEALTHY` | `15%` | `85%` | `█▌░░░░░░░░` Emerg / Goals |
+   | `≥ 6.0 months` | `STRONG` | `0%` | `100%` | `░░░░░░░░░░` All to Goals |
+
+```mermaid
+xychart-beta
+    title "Emergency Reserve Allocation Share (%) by Runway Coverage"
+    x-axis ["< 1 mo (CRITICAL)", "1-3 mo (BUILDING)", "3-6 mo (HEALTHY)", ">= 6 mo (STRONG)"]
+    y-axis "Share of Saving Budget (%)" 0 --> 100
+    bar [60, 35, 15, 0]
+    line [40, 65, 85, 100]
+```
 
 5. **Multi-Goal Portfolio Allocator, Catch-Up Cap & Sinking Fund**
    - Allocates one shared $T_{\text{affordable}}$ across all active goals via **Priority Waterfall** (`priorityFill()`) and **Urgency × Priority Weighted Split** using consistent half-even rounding so Dashboard, Goals, and Analytics agree to the single paise.
@@ -175,6 +227,25 @@ All monetary computations execute strictly in **`BigInt` integer paise** (`₹1.
 ---
 
 ## Security, Privacy & Governance
+
+```mermaid
+sequenceDiagram
+    actor U as Customer
+    participant API as Commitments / Admin API
+    participant A1 as Admin 1 (MFA)
+    participant A2 as Admin 2 (Distinct)
+    participant DB as PostgreSQL (RLS + Audit)
+
+    U->>API: POST PREVIEW_UNLOCK (non-mutating impact)
+    API-->>U: Revised daily target & cooling-off duration
+    U->>API: Submit unlock request
+    API->>DB: Compute IST holiday SLA (1d / 3d) + INSERT request
+    A1->>API: Approve Step 1
+    API->>DB: INSERT withdrawal_approvals (A1) -> DUAL_APPROVAL_PENDING
+    A2->>API: Approve Step 2 (must differ from A1 & Customer)
+    API->>DB: Unique constraint + Balanced Release Journal + SHA-256 v2 Audit
+    API-->>U: Status COMPLETED (Simulated in Model A)
+```
 
 | Control | Implementation |
 | :--- | :--- |
@@ -291,6 +362,28 @@ All endpoints reside under `/api/v1/*`, validate payloads with **Zod**, and retu
 ---
 
 ## App Screens (20 Routes)
+
+```mermaid
+flowchart TD
+    HOME["Overview & Sandbox\n(/)"] --> LOGIN["Sign In\n(/auth/login)"]
+    HOME --> REG["Create Account + Email OTP\n(/auth/register)"]
+    HOME --> ADMLOG["Isolated Admin Sign-In\n(/admin)"]
+
+    REG --> ONB["Guided Onboarding\n(/app/onboarding)"] --> DASH["Dashboard\n(/app/dashboard)"]
+    LOGIN --> DASH
+
+    DASH --> G["Goals\n(/app/goals)"] --> GD["Goal Detail & Calendar\n(/app/goals/[id])"]
+    DASH --> INC["Income & CSV\n(/app/income)"]
+    DASH --> EMG["Emergency & Runway\n(/app/emergency)"]
+    DASH --> COM["Commitments\n(/app/commitments)"]
+    DASH --> REC["Money to Collect\n(/app/receivables)"]
+    DASH --> ANA["Analytics & UPI\n(/app/analytics)"]
+    DASH --> REP["Reports & Ledger\n(/app/reports)"]
+    DASH --> AI["Read-Only AI\n(/app/ai)"]
+    DASH --> OPS["Notifications · Support\nPrivacy · Settings"]
+
+    ADMLOG --> ADMDASH["Admin Governance Console\n(/admin/dashboard)"]
+```
 
 | Plane | Routes |
 | :--- | :--- |
