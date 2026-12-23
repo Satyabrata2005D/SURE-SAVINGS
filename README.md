@@ -52,21 +52,21 @@ Instead of relying on floating-point counters or flat monthly-salary assumptions
 
 ```mermaid
 flowchart LR
-    subgraph Tracking["Tracking Tier (Never Inflates Verified Custody)"]
-        B1["1. Planned Allocation\nTarget & Category Plan"]
-        B2["2. Self-Reported Savings\nManual Calendar Entries"]
-        B3["3. Pending Deposit\nAwaiting Verification"]
+    subgraph Tracking["Tracking Tier - Never Inflates Verified Custody"]
+        B1["1. Planned Allocation<br/>Target & Category Plan"]
+        B2["2. Self-Reported Savings<br/>Manual Calendar Entries"]
+        B3["3. Pending Deposit<br/>Awaiting Verification"]
     end
 
-    subgraph Verified["Verified Tier (Double-Entry Ledger Enforced)"]
-        B4["4. Verified Deposited\nPosted Custody Mirror"]
-        B5["5. Available Emergency\nInstant Access · No Lock"]
-        B6["6. Locked Commitment\nDual-Control Release"]
+    subgraph Verified["Verified Tier - Double-Entry Ledger Enforced"]
+        B4["4. Verified Deposited<br/>Posted Custody Mirror"]
+        B5["5. Available Emergency<br/>Instant Access - No Lock"]
+        B6["6. Locked Commitment<br/>Dual-Control Release"]
     end
 
-    B1 -.->|"Guides"| B2
-    B2 -.->|"Separate Provenance"| B4
-    B3 -->|"Verified Callback"| B4
+    B1 -.->|Guides| B2
+    B2 -.->|Separate Provenance| B4
+    B3 -->|Verified Callback| B4
     B4 --- B5
     B4 --- B6
 ```
@@ -122,46 +122,55 @@ flowchart LR
 ```mermaid
 flowchart TD
     subgraph Client["Client & PWA Shell Layer"]
-        UI["20 App Screens\n(15 Customer · 2 Auth · 2 Admin · 1 Overview)"]
-        PWA["PWA Manifest & Service Worker\n(Standalone Install · Partial Shell Cache)"]
-        CSV["On-Device CSV Parser\n(Zero External Upload)"]
+        UI["20 App Screens<br/>15 Customer - 2 Auth - 2 Admin - 1 Overview"]
+        PWA["PWA Manifest & Service Worker<br/>Standalone Install - Partial Shell Cache"]
+        CSV["On-Device CSV Parser<br/>Zero External Upload"]
     end
 
-    subgraph API["API Gateway Layer (/api/v1/*)"]
-        ROUTES["39 REST Route Handlers\n(Zod Validation · Auth Guards · Idempotency)"]
+    subgraph API["API Gateway Layer - v1 REST"]
+        ROUTES["39 REST Route Handlers<br/>Zod Validation - Auth Guards - Idempotency"]
     end
 
-    subgraph Domain["Pure Domain Engines (BigInt Paise, Zero I/O)"]
-        MONEY["money.ts\n(Half-Even · Remainder Dist.)"]
-        GOALS["goals/engine.ts & upiLink.ts\n(Dynamic Target · Streaks · UPI)"]
-        AFF["affordability/engine.ts\n(I_safe · Dynamic Rate · Portfolio · Sinking Fund)"]
-        ALLOC["allocations/validator.ts\n(Recursive Cycle Guard · Leaf Sum)"]
-        LEDGER["ledger/engine.ts\n(Balanced Postings · 6-Balance Guard)"]
-        COMM["commitments & receivables\n(IST Holiday SLA · Guardian Rule)"]
+    subgraph Domain["Pure Domain Engines - BigInt Paise, Zero I/O"]
+        MONEY["money.ts<br/>Half-Even & Remainder Dist."]
+        GOALS["goals/engine.ts & upiLink.ts<br/>Dynamic Target, Streaks & UPI"]
+        AFF["affordability/engine.ts<br/>I_safe, Dynamic Rate & Portfolio"]
+        ALLOC["allocations/validator.ts<br/>Recursive Cycle Guard & Leaf Sum"]
+        LEDGER["ledger/engine.ts<br/>Balanced Postings & 6-Balance Guard"]
+        COMM["commitments & receivables<br/>IST Holiday SLA & Guardian Rule"]
     end
 
     subgraph Infra["Infrastructure, Security & Persistence"]
-        SEC["Argon2id · HMAC OTP · RFC 6238 TOTP\nSHA-256 v2 Audit Chain · Isolated Cookies"]
-        RLS["Tx-Scoped RLS Wrapper\n(withUserContext / withSystemContext)"]
-        DB["PostgreSQL (52 Tables + schema_migrations)\nTriggers · Advisory Locks · FORCE RLS"]
+        SEC["Argon2id - HMAC OTP - RFC 6238 TOTP<br/>SHA-256 v2 Audit - Isolated Cookies"]
+        RLS["Tx-Scoped RLS Wrapper<br/>withUserContext / withSystemContext"]
+        DB["PostgreSQL - 52 Tables + schema_migrations<br/>Triggers - Advisory Locks - FORCE RLS"]
     end
 
     subgraph Adapters["External Service Adapter Boundary"]
-        CUST["Custody Provider\n(TrackingOnly / Simulated)"]
-        AA["Setu AA Sandbox\n(Read-Only Observations)"]
-        KYC["Tokenized KYC Gateway\n(Raw-Aadhaar Block)"]
-        SMTP["Nodemailer SMTP\n(6-Digit Email OTP)"]
-        AI["Gemini Read-Only Coach\n(Fact Guard + Fallback)"]
+        CUST["Custody Provider<br/>TrackingOnly / Simulated"]
+        AA["Setu AA Sandbox<br/>Read-Only Observations"]
+        KYC["Tokenized KYC Gateway<br/>Raw-Aadhaar Block"]
+        SMTP["Nodemailer SMTP<br/>6-Digit Email OTP"]
+        AI["Gemini Read-Only Coach<br/>Fact Guard + Fallback"]
     end
 
+    PWA --> UI
     UI --> ROUTES
     CSV --> ROUTES
-    PWA --> UI
-    ROUTES --> Domain
+    ROUTES --> MONEY
+    ROUTES --> GOALS
+    ROUTES --> AFF
+    ROUTES --> ALLOC
+    ROUTES --> LEDGER
+    ROUTES --> COMM
     ROUTES --> SEC
     ROUTES --> RLS
     RLS --> DB
-    ROUTES --> Adapters
+    ROUTES --> CUST
+    ROUTES --> AA
+    ROUTES --> KYC
+    ROUTES --> SMTP
+    ROUTES --> AI
 ```
 
 ### Dual-Engine PostgreSQL Compatibility
@@ -179,11 +188,11 @@ All monetary computations execute strictly in **`BigInt` integer paise** (`₹1.
 
 ```mermaid
 flowchart LR
-    S1["1. Normalize\nRolling N-day Income &\nMixed Expense Cadences"]
-    S2["2. Safe Baseline\nI_safe = max(0, mu - 0.5*sigma)\n+ 50% Windfall Boost"]
-    S3["3. Surplus\nF = I_N - E_N - K\nU = max(0, F - C)"]
-    S4["4. Dynamic Rate\n70% Default · 40%-75%\nEmergency-Gated Q"]
-    S5["5. Shared Allocation\nWaterfall & Weighted Split\n1.20x Catch-Up Cap"]
+    S1["1. Normalize<br/>Rolling N-day Income &<br/>Mixed Expense Cadences"]
+    S2["2. Safe Baseline<br/>I_safe = max(0, mu - 0.5*sigma)<br/>+ 50% Windfall Boost"]
+    S3["3. Surplus<br/>F = I_N - E_N - K<br/>U = max(0, F - C)"]
+    S4["4. Dynamic Rate<br/>70% Default - 40% to 75%<br/>Emergency-Gated Q"]
+    S5["5. Shared Allocation<br/>Waterfall & Weighted Split<br/>1.20x Catch-Up Cap"]
     S1 --> S2 --> S3 --> S4 --> S5
 ```
 
@@ -208,13 +217,13 @@ flowchart LR
    | `3.0 – 5.9 months` | `HEALTHY` | `15%` | `85%` | `█▌░░░░░░░░` Emerg / Goals |
    | `≥ 6.0 months` | `STRONG` | `0%` | `100%` | `░░░░░░░░░░` All to Goals |
 
-```mermaid
-xychart-beta
-    title "Emergency Reserve Allocation Share (%) by Runway Coverage"
-    x-axis ["< 1 mo (CRITICAL)", "1-3 mo (BUILDING)", "3-6 mo (HEALTHY)", ">= 6 mo (STRONG)"]
-    y-axis "Share of Saving Budget (%)" 0 --> 100
-    bar [60, 35, 15, 0]
-    line [40, 65, 85, 100]
+```text
+Emergency Reserve vs. Goals Share by Runway Coverage
+
+< 1.0 mo  [CRITICAL]  Emerg: ████████████ 60%  |  Goals: ████████     40%
+1.0-2.9m  [BUILDING]  Emerg: ███████      35%  |  Goals: █████████████ 65%
+3.0-5.9m  [HEALTHY]   Emerg: ███          15%  |  Goals: █████████████████ 85%
+>= 6.0 m  [STRONG]    Emerg:               0%  |  Goals: ████████████████████ 100%
 ```
 
 5. **Multi-Goal Portfolio Allocator, Catch-Up Cap & Sinking Fund**
@@ -231,19 +240,19 @@ xychart-beta
 ```mermaid
 sequenceDiagram
     actor U as Customer
-    participant API as Commitments / Admin API
-    participant A1 as Admin 1 (MFA)
-    participant A2 as Admin 2 (Distinct)
-    participant DB as PostgreSQL (RLS + Audit)
+    participant API as Commitments and Admin API
+    participant A1 as Admin 1 - MFA
+    participant A2 as Admin 2 - Distinct
+    participant DB as PostgreSQL RLS and Audit
 
     U->>API: POST PREVIEW_UNLOCK (non-mutating impact)
-    API-->>U: Revised daily target & cooling-off duration
+    API-->>U: Revised daily target and cooling-off duration
     U->>API: Submit unlock request
-    API->>DB: Compute IST holiday SLA (1d / 3d) + INSERT request
+    API->>DB: Compute IST holiday SLA (1d / 3d) and INSERT request
     A1->>API: Approve Step 1
-    API->>DB: INSERT withdrawal_approvals (A1) -> DUAL_APPROVAL_PENDING
-    A2->>API: Approve Step 2 (must differ from A1 & Customer)
-    API->>DB: Unique constraint + Balanced Release Journal + SHA-256 v2 Audit
+    API->>DB: INSERT withdrawal_approvals for A1, status DUAL_APPROVAL_PENDING
+    A2->>API: Approve Step 2 (must differ from A1 and Customer)
+    API->>DB: Unique constraint, Balanced Journal and SHA-256 v2 Audit
     API-->>U: Status COMPLETED (Simulated in Model A)
 ```
 
@@ -365,24 +374,24 @@ All endpoints reside under `/api/v1/*`, validate payloads with **Zod**, and retu
 
 ```mermaid
 flowchart TD
-    HOME["Overview & Sandbox\n(/)"] --> LOGIN["Sign In\n(/auth/login)"]
-    HOME --> REG["Create Account + Email OTP\n(/auth/register)"]
-    HOME --> ADMLOG["Isolated Admin Sign-In\n(/admin)"]
+    HOME["Overview & Sandbox<br/>/"] --> LOGIN["Sign In<br/>/auth/login"]
+    HOME --> REG["Create Account + Email OTP<br/>/auth/register"]
+    HOME --> ADMLOG["Isolated Admin Sign-In<br/>/admin"]
 
-    REG --> ONB["Guided Onboarding\n(/app/onboarding)"] --> DASH["Dashboard\n(/app/dashboard)"]
+    REG --> ONB["Guided Onboarding<br/>/app/onboarding"] --> DASH["Dashboard<br/>/app/dashboard"]
     LOGIN --> DASH
 
-    DASH --> G["Goals\n(/app/goals)"] --> GD["Goal Detail & Calendar\n(/app/goals/[id])"]
-    DASH --> INC["Income & CSV\n(/app/income)"]
-    DASH --> EMG["Emergency & Runway\n(/app/emergency)"]
-    DASH --> COM["Commitments\n(/app/commitments)"]
-    DASH --> REC["Money to Collect\n(/app/receivables)"]
-    DASH --> ANA["Analytics & UPI\n(/app/analytics)"]
-    DASH --> REP["Reports & Ledger\n(/app/reports)"]
-    DASH --> AI["Read-Only AI\n(/app/ai)"]
-    DASH --> OPS["Notifications · Support\nPrivacy · Settings"]
+    DASH --> G["Goals<br/>/app/goals"] --> GD["Goal Detail & Calendar<br/>/app/goals/:id"]
+    DASH --> INC["Income & CSV<br/>/app/income"]
+    DASH --> EMG["Emergency & Runway<br/>/app/emergency"]
+    DASH --> COM["Commitments<br/>/app/commitments"]
+    DASH --> REC["Money to Collect<br/>/app/receivables"]
+    DASH --> ANA["Analytics & UPI<br/>/app/analytics"]
+    DASH --> REP["Reports & Ledger<br/>/app/reports"]
+    DASH --> AI["Read-Only AI<br/>/app/ai"]
+    DASH --> OPS["Notifications - Support<br/>Privacy - Settings"]
 
-    ADMLOG --> ADMDASH["Admin Governance Console\n(/admin/dashboard)"]
+    ADMLOG --> ADMDASH["Admin Governance Console<br/>/admin/dashboard"]
 ```
 
 | Plane | Routes |
