@@ -62,21 +62,29 @@ export async function GET() {
     const kycRes = await tx.query<Record<string, unknown>>(
       `SELECT id, provider_name, provider_case_reference, document_type, status::TEXT,
               masked_identifier, verified_legal_name, verification_method, submitted_at::TEXT,
-              verified_at::TEXT, rejection_reason, correction_instructions
+              verified_at::TEXT, rejection_reason, correction_instructions,
+              has_uploaded_document, uploaded_doc_mime, uploaded_doc_name,
+              uploaded_doc_size, document_number_masked,
+              has_pan_document, pan_number_masked, pan_doc_size,
+              has_identity_document, identity_doc_type, identity_doc_size
        FROM identity_verifications
        WHERE user_id = $1
        ORDER BY created_at DESC LIMIT 5`,
       [auth.customer.userId],
     );
     const row = pRes.rows[0];
+    const latestKyc = (kycRes.rows[0] ?? { status: "NOT_SUBMITTED" }) as Record<string, unknown>;
+    const kycVerified =
+      Boolean(row?.legal_name_verified) || latestKyc.status === "VERIFIED";
     return {
       ...row,
       phoneMasked: maskPhone(row?.phone_e164 as string | null),
       emailMasked: maskEmail(row?.email as string | null),
       emailLocked: Boolean(row?.email),
       phoneEditable: true,
+      kycVerified,
       kycHistory: kycRes.rows,
-      latestKyc: kycRes.rows[0] ?? { status: "NOT_SUBMITTED" },
+      latestKyc,
     };
   });
 

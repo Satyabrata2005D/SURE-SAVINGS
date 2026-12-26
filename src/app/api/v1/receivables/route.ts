@@ -4,7 +4,13 @@ import crypto from "node:crypto";
 import { apiError, apiSuccess, IsoDateSchema, PositivePaiseStringSchema } from "@/contracts/api";
 import { withUserContext } from "@/infrastructure/db/client";
 import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
-import { assertSafeReminderRecipient, calculateOutstanding, type ReminderRecipientType } from "@/domain/receivables/engine";
+import {
+  advanceScheduleDateIso,
+  assertSafeReminderRecipient,
+  calculateOutstanding,
+  type ReceivableFrequency,
+  type ReminderRecipientType,
+} from "@/domain/receivables/engine";
 import { maskPhone } from "@/infrastructure/security/crypto";
 import { appendAuditLog } from "@/infrastructure/security/audit";
 
@@ -60,6 +66,112 @@ const ReceivableActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+type TxClient = Parameters<Parameters<typeof withUserContext>[1]>[0];
+
+async function spawnNextRecurringInstallmentInTx(
+  tx: TxClient,
+  params: {
+    receivableAccountId: string;
+    scheduleId: string | null;
+    currentDueDate: string;
+    frequency: string | null;
+    expectedAmountPaise: string | null;
+    openingOutstandingPaise: bigint;
+  },
+): Promise<{
+  id: string;
+  dueDate: string;
+  openingOutstandingPaise: string;
+  scheduledAmountPaise: string;
+  totalDuePaise: string;
+  status: string;
+} | null> {
+  const freq = (params.frequency ?? "ONE_TIME") as ReceivableFrequency;
+  if (freq === "ONE_TIME" || !params.scheduleId || !params.expectedAmountPaise) {
+    if (params.scheduleId && freq === "ONE_TIME") {
+      await tx.query(`UPDATE receivable_schedules SET next_due_date = NULL WHERE id = $1`, [
+        params.scheduleId,
+      ]);
+    }
+    return null;
+  }
+
+  let nextDue = advanceScheduleDateIso(params.currentDueDate, freq);
+  // Guarantee nextDue is strictly after currentDueDate for uniqueness on uq_schedule_period
+  if (nextDue <= params.currentDueDate) {
+    nextDue = advanceScheduleDateIso(params.currentDueDate, "DAILY");
+  }
+
+  // Check if an installment for a newer date already exists (avoid duplicates on double click / reload)
+  const existingRes = await tx.query<{
+    id: string;
+    due_date: string;
+    opening_outstanding_paise: string;
+    scheduled_amount_paise: string;
+    total_due_paise: string;
+    status: string;
+  }>(
+    `SELECT id, due_date::TEXT, opening_outstanding_paise::TEXT, scheduled_amount_paise::TEXT,
+            total_due_paise::TEXT, status::TEXT
+     FROM receivable_installments
+     WHERE receivable_account_id = $1 AND schedule_id = $2 AND due_date >= $3
+     ORDER BY due_date ASC
+     LIMIT 1`,
+    [params.receivableAccountId, params.scheduleId, nextDue],
+  );
+  if (existingRes.rows.length > 0) {
+    const row = existingRes.rows[0];
+    return {
+      id: row.id,
+      dueDate: row.due_date,
+      openingOutstandingPaise: row.opening_outstanding_paise,
+      scheduledAmountPaise: row.scheduled_amount_paise,
+      totalDuePaise: row.total_due_paise,
+      status: row.status,
+    };
+  }
+
+  const ins = await tx.query<{
+    id: string;
+    due_date: string;
+    opening_outstanding_paise: string;
+    scheduled_amount_paise: string;
+    total_due_paise: string;
+    status: string;
+  }>(
+    `INSERT INTO receivable_installments (
+       receivable_account_id, schedule_id, period_start, period_end, due_date,
+       opening_outstanding_paise, scheduled_amount_paise, status
+     ) VALUES ($1,$2,$3,$3,$3,$4,$5,'DUE')
+     ON CONFLICT (schedule_id, period_start, period_end) DO NOTHING
+     RETURNING id, due_date::TEXT, opening_outstanding_paise::TEXT, scheduled_amount_paise::TEXT,
+               total_due_paise::TEXT, status::TEXT`,
+    [
+      params.receivableAccountId,
+      params.scheduleId,
+      nextDue,
+      params.openingOutstandingPaise.toString(),
+      params.expectedAmountPaise,
+    ],
+  );
+
+  await tx.query(`UPDATE receivable_schedules SET next_due_date = $2 WHERE id = $1`, [
+    params.scheduleId,
+    nextDue,
+  ]);
+
+  const row = ins.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    dueDate: row.due_date,
+    openingOutstandingPaise: row.opening_outstanding_paise,
+    scheduledAmountPaise: row.scheduled_amount_paise,
+    totalDuePaise: row.total_due_paise,
+    status: row.status,
+  };
+}
+
 export async function GET(req: NextRequest) {
   const auth = await requireCustomer();
   if (!auth.ok) return auth.response;
@@ -99,6 +211,36 @@ export async function GET(req: NextRequest) {
       [auth.customer.userId, q, frequencyFilter],
     );
 
+    // Ensure every active recurring account stuck on a terminal PAID cycle automatically gets its next upcoming installment
+    for (const acc of accounts.rows) {
+      if (acc.archived_at || !acc.schedule_id || !acc.frequency || acc.frequency === "ONE_TIME") {
+        continue;
+      }
+      const latestCheck = await tx.query<{
+        id: string;
+        due_date: string;
+        status: string;
+      }>(
+        `SELECT id, due_date::TEXT, status::TEXT
+         FROM receivable_installments
+         WHERE receivable_account_id = $1
+         ORDER BY due_date DESC, created_at DESC
+         LIMIT 1`,
+        [acc.id],
+      );
+      const latest = latestCheck.rows[0];
+      if (latest && latest.status === "PAID") {
+        await spawnNextRecurringInstallmentInTx(tx, {
+          receivableAccountId: acc.id,
+          scheduleId: acc.schedule_id,
+          currentDueDate: latest.due_date,
+          frequency: acc.frequency,
+          expectedAmountPaise: acc.expected_amount_paise,
+          openingOutstandingPaise: 0n,
+        });
+      }
+    }
+
     const installments = await tx.query<{
       id: string;
       receivable_account_id: string;
@@ -120,7 +262,21 @@ export async function GET(req: NextRequest) {
        FROM receivable_installments ri
        JOIN receivable_accounts ra ON ra.id = ri.receivable_account_id
        WHERE ra.user_id = $1
-       ORDER BY ri.due_date DESC`,
+       ORDER BY ri.due_date DESC, ri.created_at DESC`,
+      [auth.customer.userId],
+    );
+
+    const payments = await tx.query<{
+      installment_id: string;
+      amount_paise: string;
+      payment_date: string;
+    }>(
+      `SELECT rp.installment_id, rp.amount_paise::TEXT, rp.payment_date::TEXT
+       FROM receivable_payments rp
+       JOIN receivable_installments ri ON ri.id = rp.installment_id
+       JOIN receivable_accounts ra ON ra.id = ri.receivable_account_id
+       WHERE ra.user_id = $1
+       ORDER BY rp.payment_date DESC, rp.created_at DESC`,
       [auth.customer.userId],
     );
 
@@ -134,10 +290,17 @@ export async function GET(req: NextRequest) {
       [auth.customer.userId],
     );
 
-    const instByAcc = new Map<string, typeof installments.rows>();
+    const paymentsByInst = new Map<string, Array<{ amountPaise: string; paymentDate: string }>>();
+    for (const p of payments.rows) {
+      const arr = paymentsByInst.get(p.installment_id) ?? [];
+      arr.push({ amountPaise: p.amount_paise, paymentDate: p.payment_date });
+      paymentsByInst.set(p.installment_id, arr);
+    }
+
+    const instByAcc = new Map<string, Array<(typeof installments.rows)[number] & { payments: Array<{ amountPaise: string; paymentDate: string }> }>>();
     for (const inst of installments.rows) {
       const list = instByAcc.get(inst.receivable_account_id) ?? [];
-      list.push(inst);
+      list.push({ ...inst, payments: paymentsByInst.get(inst.id) ?? [] });
       instByAcc.set(inst.receivable_account_id, list);
     }
 
@@ -145,28 +308,43 @@ export async function GET(req: NextRequest) {
       .map((acc) => {
         const list = instByAcc.get(acc.id) ?? [];
         const latest = list[0] ?? null;
+        const previous = list[1] ?? null;
+        const isRecurring = Boolean(acc.frequency && acc.frequency !== "ONE_TIME");
+        const nextPreviewDate =
+          isRecurring && latest
+            ? advanceScheduleDateIso(latest.due_date, acc.frequency as ReceivableFrequency)
+            : null;
         const carryForwardNextPaise = (
           BigInt(latest?.outstanding_amount_paise ?? "0") + BigInt(acc.expected_amount_paise ?? "0")
         ).toString();
+
         return {
           ...acc,
           phoneMasked: maskPhone(acc.is_minor_or_student ? acc.guardian_phone_e164 : acc.payer_phone_e164),
           latestInstallment: latest,
+          previousInstallment: previous,
+          upcomingDueDate: latest?.due_date ?? acc.next_due_date ?? null,
+          upcomingNextCycleDate: nextPreviewDate,
+          upcomingBaseAmountPaise: acc.expected_amount_paise ?? "0",
+          isRecurring,
           installments: list,
           carryForwardNextPaise,
         };
       })
-      .filter((row) => !statusFilter || row.latestInstallment?.status === statusFilter);
+      .filter((row) => {
+        if (!statusFilter) return true;
+        return row.latestInstallment?.status === statusFilter || row.previousInstallment?.status === statusFilter;
+      });
 
     const activeRows = enriched.filter((r) => !r.archived_at);
     const totalDuePaise = activeRows.reduce(
       (s, r) => s + BigInt(r.latestInstallment?.total_due_paise ?? "0"),
       0n,
     );
-    const totalPaidPaise = activeRows.reduce(
-      (s, r) => s + BigInt(r.latestInstallment?.amount_paid_cache_paise ?? "0"),
-      0n,
-    );
+    const totalPaidPaise = activeRows.reduce((s, r) => {
+      const instPaid = r.installments.reduce((acc, i) => acc + BigInt(i.amount_paid_cache_paise || "0"), 0n);
+      return s + instPaid;
+    }, 0n);
     const totalOutstandingPaise = activeRows.reduce(
       (s, r) => s + BigInt(r.latestInstallment?.outstanding_amount_paise ?? "0"),
       0n,
@@ -175,8 +353,12 @@ export async function GET(req: NextRequest) {
     return {
       summary: {
         activePayersCount: activeRows.length,
-        paidCount: activeRows.filter((r) => r.latestInstallment?.status === "PAID").length,
-        unpaidCount: activeRows.filter((r) => r.latestInstallment && r.latestInstallment.status !== "PAID").length,
+        paidCount: activeRows.filter(
+          (r) => r.latestInstallment?.status === "PAID" || r.previousInstallment?.status === "PAID",
+        ).length,
+        unpaidCount: activeRows.filter(
+          (r) => r.latestInstallment && r.latestInstallment.status !== "PAID",
+        ).length,
         totalDuePaise: totalDuePaise.toString(),
         totalPaidPaise: totalPaidPaise.toString(),
         totalOutstandingPaise: totalOutstandingPaise.toString(),
@@ -254,16 +436,26 @@ export async function POST(req: NextRequest) {
       const res = await withUserContext(auth.customer.userId, async (tx) => {
         const rowRes = await tx.query<{
           id: string;
+          receivable_account_id: string;
+          schedule_id: string | null;
           due_date: string;
           opening_outstanding_paise: string;
           scheduled_amount_paise: string;
           amount_paid_cache_paise: string;
           approved_adjustment_cache_paise: string;
+          receivable_code: string;
+          payer_name: string;
+          frequency: string | null;
+          expected_amount_paise: string | null;
         }>(
-          `SELECT ri.id, ri.due_date::TEXT, ri.opening_outstanding_paise::TEXT, ri.scheduled_amount_paise::TEXT,
-                  ri.amount_paid_cache_paise::TEXT, ri.approved_adjustment_cache_paise::TEXT
+          `SELECT ri.id, ri.receivable_account_id, ri.schedule_id, ri.due_date::TEXT,
+                  ri.opening_outstanding_paise::TEXT, ri.scheduled_amount_paise::TEXT,
+                  ri.amount_paid_cache_paise::TEXT, ri.approved_adjustment_cache_paise::TEXT,
+                  ra.receivable_code, ra.payer_name,
+                  rs.frequency::TEXT, rs.expected_amount_paise::TEXT
            FROM receivable_installments ri
            JOIN receivable_accounts ra ON ra.id = ri.receivable_account_id
+           LEFT JOIN receivable_schedules rs ON rs.id = ri.schedule_id
            WHERE ri.id = $1 AND ra.user_id = $2 FOR UPDATE`,
           [input.installmentId, auth.customer.userId],
         );
@@ -294,13 +486,42 @@ export async function POST(req: NextRequest) {
           [inst.id, newPaid.toString(), calc.status],
         );
 
+        let nextInstallment = null;
+        let oneTimeCompleted = false;
+
+        if (calc.status === "PAID") {
+          if (inst.frequency && inst.frequency !== "ONE_TIME") {
+            // Recurring: automatically spawn the NEXT upcoming payment with base amount ONLY (no overdue!)
+            nextInstallment = await spawnNextRecurringInstallmentInTx(tx, {
+              receivableAccountId: inst.receivable_account_id,
+              scheduleId: inst.schedule_id,
+              currentDueDate: inst.due_date,
+              frequency: inst.frequency,
+              expectedAmountPaise: inst.expected_amount_paise ?? inst.scheduled_amount_paise,
+              openingOutstandingPaise: 0n,
+            });
+          } else {
+            oneTimeCompleted = true;
+            if (inst.schedule_id) {
+              await tx.query(`UPDATE receivable_schedules SET next_due_date = NULL WHERE id = $1`, [
+                inst.schedule_id,
+              ]);
+            }
+          }
+        }
+
         return {
           data: {
             installmentId: inst.id,
+            receivableAccountId: inst.receivable_account_id,
+            receivableCode: inst.receivable_code,
+            payerName: inst.payer_name,
             source: "USER_CONFIRMED",
             outstandingPaise: calc.outstandingPaise.toString(),
             status: calc.status,
-            note: "Recorded as user-confirmed receipt. Receivables remain independent from goal savings balances.",
+            oneTimeCompleted,
+            nextInstallment,
+            note: "Recorded as user-confirmed receipt.",
           },
         };
       });
@@ -319,9 +540,12 @@ export async function POST(req: NextRequest) {
           [input.installmentId, auth.customer.userId],
         );
 
-        // COL-05: Clicking "No" notifies payer's mobile (or Parent/Guardian if ADV-12 minor) that this period's payment is pending.
         const infoRes = await tx.query<{
           receivable_account_id: string;
+          schedule_id: string | null;
+          due_date: string;
+          frequency: string | null;
+          expected_amount_paise: string | null;
           payer_name: string;
           payer_phone_e164: string | null;
           is_minor_or_student: boolean;
@@ -331,25 +555,51 @@ export async function POST(req: NextRequest) {
           outstanding_amount_paise: string;
           scheduled_amount_paise: string;
         }>(
-          `SELECT ra.id AS receivable_account_id, ra.payer_name, ra.payer_phone_e164,
+          `SELECT ra.id AS receivable_account_id, ri.schedule_id, ri.due_date::TEXT,
+                  rs.frequency::TEXT, rs.expected_amount_paise::TEXT,
+                  ra.payer_name, ra.payer_phone_e164,
                   ra.is_minor_or_student, ra.guardian_name, ra.guardian_phone_e164,
                   ra.payment_purpose, ri.outstanding_amount_paise::TEXT, ri.scheduled_amount_paise::TEXT
            FROM receivable_installments ri
            JOIN receivable_accounts ra ON ra.id = ri.receivable_account_id
+           LEFT JOIN receivable_schedules rs ON rs.id = ri.schedule_id
            WHERE ri.id = $1 AND ra.user_id = $2 LIMIT 1`,
           [input.installmentId, auth.customer.userId],
         );
 
         let autoReminder: Record<string, unknown> | null = null;
+        let nextInstallment = null;
+
         if (infoRes.rows.length > 0) {
           const r = infoRes.rows[0];
+          const carryPaise = BigInt(r.outstanding_amount_paise);
+
+          // For recurring plans: spawn the NEXT period immediately with overdue carried forward!
+          if (r.frequency && r.frequency !== "ONE_TIME" && carryPaise > 0n) {
+            nextInstallment = await spawnNextRecurringInstallmentInTx(tx, {
+              receivableAccountId: r.receivable_account_id,
+              scheduleId: r.schedule_id,
+              currentDueDate: r.due_date,
+              frequency: r.frequency,
+              expectedAmountPaise: r.expected_amount_paise ?? r.scheduled_amount_paise,
+              openingOutstandingPaise: carryPaise,
+            });
+          }
+
           const recipientType = r.is_minor_or_student ? "PARENT_OR_GUARDIAN" : "ADULT_PAYER";
           const targetName = r.is_minor_or_student ? r.guardian_name || "Parent / Guardian" : r.payer_name;
           const targetPhone = r.is_minor_or_student ? r.guardian_phone_e164 : r.payer_phone_e164;
           const masked = maskPhone(targetPhone);
           const outstandingRupees = (Number(r.outstanding_amount_paise) / 100).toLocaleString("en-IN");
-          const nextTotalRupees = ((Number(r.outstanding_amount_paise) + Number(r.scheduled_amount_paise)) / 100).toLocaleString("en-IN");
-          const smsText = `SURE SAVINGS Notice: ${r.payment_purpose} payment of ₹${outstandingRupees} is pending. Next unpaid carry-forward will be ₹${nextTotalRupees}.`;
+          const nextTotalPaise =
+            r.frequency && r.frequency !== "ONE_TIME"
+              ? BigInt(r.outstanding_amount_paise) + BigInt(r.expected_amount_paise ?? r.scheduled_amount_paise)
+              : BigInt(r.outstanding_amount_paise);
+          const nextTotalRupees = (Number(nextTotalPaise) / 100).toLocaleString("en-IN");
+          const smsText =
+            r.frequency && r.frequency !== "ONE_TIME"
+              ? `SURE SAVINGS Notice: ${r.payment_purpose} payment of ₹${outstandingRupees} is unpaid. Added to next payment (${nextInstallment?.dueDate ?? "next cycle"}), total due will be ₹${nextTotalRupees}.`
+              : `SURE SAVINGS Notice: ${r.payment_purpose} payment of ₹${outstandingRupees} is pending.`;
           const msgRef = `UNPAID-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
           const logRes = await tx.query<Record<string, unknown>>(
@@ -370,10 +620,15 @@ export async function POST(req: NextRequest) {
             resourceType: "REMINDER_LOG",
             resourceId: String(autoReminder?.id ?? input.installmentId),
             customerId: auth.customer.userId,
-            newState: { recipientType, recipientMasked: masked, status: "OVERDUE" },
+            newState: {
+              recipientType,
+              recipientMasked: masked,
+              status: "OVERDUE",
+              carriedForwardTo: nextInstallment?.dueDate ?? null,
+            },
           });
         }
-        return { autoReminder };
+        return { autoReminder, nextInstallment };
       });
       return apiSuccess({ installmentId: input.installmentId, status: "OVERDUE", ...unpaidOutcome });
     }

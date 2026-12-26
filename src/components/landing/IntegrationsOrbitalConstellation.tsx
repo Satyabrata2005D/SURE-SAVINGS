@@ -31,8 +31,8 @@ const ADAPTER_NODES: SatelliteAdapter[] = [
     boundaryTitle: "Account Aggregator FI Observation Adapter",
     detail:
       "Consumes consent-scoped bank inflow telemetry in Model A without holding custody or initiating any debits.",
-    href: "/app/income",
-    cta: "Inspect Income & AA",
+    href: "/app/settings",
+    cta: "Open Settings & AA",
     icon: Wallet,
   },
   {
@@ -57,8 +57,8 @@ const ADAPTER_NODES: SatelliteAdapter[] = [
     boundaryTitle: "Immutable Integer-Paise Journal Core",
     detail:
       "Database triggers verify Σ Debits = Σ Credits across 6 strictly separated buckets before any posting commits.",
-    href: "/app/reports",
-    cta: "Verify Ledger Reports",
+    href: "/app/emergency",
+    cta: "Open Emergency Fund",
     icon: Database,
   },
   {
@@ -70,8 +70,8 @@ const ADAPTER_NODES: SatelliteAdapter[] = [
     boundaryTitle: "Tokenized Identity & Consent Boundary",
     detail:
       "Stores salted cryptographic references instead of raw national ID images, preserving instant user revocation.",
-    href: "/app/privacy",
-    cta: "Inspect Privacy Controls",
+    href: "/app/settings",
+    cta: "Open Settings & KYC",
     icon: KeyRound,
   },
   {

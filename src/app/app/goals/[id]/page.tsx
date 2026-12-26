@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Pause,
   Pencil,
   Play,
@@ -79,6 +80,7 @@ interface GoalDetailPayload {
     start_date: string;
     end_date: string;
     status: string;
+    completed_at?: string | null;
   };
   categories: CategoryRow[];
   allocationValidation: {
@@ -139,10 +141,7 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [calendarBusy, setCalendarBusy] = useState(false);
 
-  // Priority Fill & Extend
-  const [priorityFillResult, setPriorityFillResult] = useState<
-    Array<{ categoryName: string; allocatedPaise: string; unfilledPaise: string }>
-  >([]);
+  // Deadline Extend
   const [extendDate, setExtendDate] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -322,12 +321,8 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
       setFeedback(json.error?.message ?? "Action blocked.");
       return;
     }
-    if (action === "PRIORITY_FILL") {
-      setPriorityFillResult(json.data.priorityFill ?? []);
-    } else {
-      setFeedback(`Goal updated: ${action}`);
-      await loadAll();
-    }
+    setFeedback(`Goal updated: ${action}`);
+    await loadAll();
   }
 
   async function handleLogCalendar(e: React.FormEvent) {
@@ -516,11 +511,19 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{detail.goal.goal_name}</h1>
           <p className="text-xs text-[#585c58]">
             Target {formatInrPaise(detail.goal.target_amount_paise)} · {detail.goal.start_date} → {detail.goal.end_date} ·{" "}
-            <strong>{detail.goal.status}</strong>
+            <strong>{detail.goal.status === "COMPLETED" ? "COMPLETED · EXPIRED" : detail.goal.status}</strong>
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <a
+            href={`/api/v1/goals/${id}/report-pdf`}
+            download
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#485735]/35 bg-[#f4fdf6] px-4 text-xs font-semibold text-[#292f21] hover:bg-[#e5f3df]"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Export PDF Report</span>
+          </a>
           {detail.goal.status === "DRAFT" && (
             <button
               type="button"
@@ -553,6 +556,30 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
           )}
         </div>
       </div>
+
+      {(detail.goal.status === "COMPLETED" || calendarSummary?.completed) && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#485735]/35 bg-[#eff7e8] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#485735]" aria-hidden="true" />
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#485735]">
+                Goal Completed &amp; Automatically Expired
+              </p>
+              <p className="mt-0.5 text-xs text-[#292f21]">
+                You reached the full target of {formatInrPaise(detail.goal.target_amount_paise)}. New deposits are now locked. Download the PDF statement to review every date, amount, and purpose.
+              </p>
+            </div>
+          </div>
+          <a
+            href={`/api/v1/goals/${id}/report-pdf`}
+            download
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#1e1e1c] px-5 text-xs font-semibold text-white hover:bg-[#292f21]"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Download PDF Report</span>
+          </a>
+        </div>
+      )}
 
       {feedback && (
         <div role="status" className="rounded-2xl border border-[#485735]/30 bg-[#f4fdf6] px-4 py-3 text-xs font-medium text-[#292f21]">
@@ -605,21 +632,6 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => {
-                if (detail.metrics.affordableDailyPaise === "0") {
-                  setFeedback("Set your monthly income and expenses in Income & Affordability first to calculate Priority Fill.");
-                  return;
-                }
-                void handleGoalAction("PRIORITY_FILL", {
-                  availablePaise: detail.metrics.affordableDailyPaise,
-                });
-              }}
-              className="rounded-full border border-black/15 px-3.5 py-2 text-xs font-medium hover:bg-[#f7f7f5]"
-            >
-              Run ADV-02 Priority Fill
-            </button>
-            <button
-              type="button"
               onClick={handleSaveAllocations}
               className="rounded-full bg-[#1e1e1c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#292f21]"
             >
@@ -637,22 +649,6 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
             renderCategoryTree(null)
           )}
         </div>
-
-        {priorityFillResult.length > 0 && (
-          <div className="mt-4 rounded-xl border border-[#485735]/30 bg-[#f4fdf6] p-4 text-xs">
-            <p className="font-semibold text-[#292f21]">ADV-02 Priority Fill Preview (Essential → Important → Desirable):</p>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {priorityFillResult.map((f, i) => (
-                <div key={i} className="flex justify-between rounded bg-white px-3 py-1.5">
-                  <span>{f.categoryName}</span>
-                  <span className="font-mono">
-                    Filled: {formatInrPaise(f.allocatedPaise)} · Unfilled: {formatInrPaise(f.unfilledPaise)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
 
         {/* Add Category / Subcategory Form */}
         <form onSubmit={handleAddCategory} className="mt-6 grid grid-cols-1 gap-3 border-t border-black/10 pt-5 sm:grid-cols-5">
@@ -761,12 +757,6 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/app/income"
-              className="rounded-full border border-[#485735]/30 bg-[#f4fdf6] px-3 py-1.5 text-[11px] font-semibold text-[#292f21] hover:bg-[#e5f3df]"
-            >
-              Update Income &amp; 70% Rule →
-            </Link>
             <RiveStatePulseBadge mode="SELF_REPORTED" label="PROVENANCE ENFORCED" />
           </div>
         </div>
@@ -1116,14 +1106,20 @@ export default function GoalDetailPage({ params }: { params: Promise<{ id: strin
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="submit"
-                          disabled={calendarBusy}
+                          disabled={
+                            calendarBusy ||
+                            (!editingEntryId &&
+                              (detail.goal.status === "COMPLETED" || Boolean(calendarSummary?.completed)))
+                          }
                           className="flex-1 rounded-full bg-[#1e1e1c] px-4 py-2 text-xs font-semibold text-white hover:bg-[#292f21] disabled:opacity-55"
                         >
                           {calendarBusy
                             ? "Updating Calendar..."
                             : editingEntryId
                               ? "Update Date Amount"
-                              : "Save Daily Entry"}
+                              : detail.goal.status === "COMPLETED" || calendarSummary?.completed
+                                ? "Goal Completed (Expired)"
+                                : "Save Daily Entry"}
                         </button>
                         {editingEntryId && (
                           <button

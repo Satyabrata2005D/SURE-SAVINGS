@@ -152,18 +152,14 @@ export default function AnalyticsAndWhatIfPage() {
 
   useEffect(() => {
     setMounted(true);
-    Promise.all([
-      fetch("/api/v1/goals", { cache: "no-store" }).then((r) => r.json()),
-      fetch("/api/v1/income", { cache: "no-store" }).then((r) => r.json()),
-    ])
-      .then(([gJson, incJson]) => {
+    fetch("/api/v1/goals", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((gJson) => {
         const gList: GoalMetricRow[] = gJson.success && Array.isArray(gJson.data.goals) ? gJson.data.goals : [];
         setGoals(gList);
 
         const g0 = gList[0];
-        const incTot = incJson.success ? incJson.data.totals : null;
-        const aff = incJson.success ? incJson.data.affordabilityProfile : null;
-        const hasAny = gList.length > 0 || Boolean(incTot?.hasIncomeInputs || incTot?.hasExpenseInputs);
+        const hasAny = gList.length > 0;
         setHasCustomerRecords(hasAny);
 
         const nextOverride = {
@@ -172,11 +168,11 @@ export default function AnalyticsAndWhatIfPage() {
             ? String((BigInt(g0.metrics.selfReportedPaise || "0") + BigInt(g0.metrics.verifiedPaise || "0")) / 100n)
             : "0",
           remainingDays: g0 ? Math.max(1, g0.metrics.remainingDays || 30) : 30,
-          incomeRupees: incTot ? String(BigInt(incTot.totalIncomePaise || "0") / 100n) : "0",
-          essentialsRupees: incTot ? String(BigInt(incTot.totalExpensesPaise || "0") / 100n) : "0",
-          obligationsRupees: aff ? String(BigInt(aff.committed_obligations_paise || "0") / 100n) : "0",
-          protectedFloorRupees: aff ? String(BigInt(aff.protected_cash_floor_paise || "0") / 100n) : "0",
-          periodDays: aff?.period_days || 30,
+          incomeRupees: "0",
+          essentialsRupees: "0",
+          obligationsRupees: "0",
+          protectedFloorRupees: "0",
+          periodDays: 30,
         };
         setGoalTargetRupees(nextOverride.goalTargetRupees);
         setSavedRupees(nextOverride.savedRupees);

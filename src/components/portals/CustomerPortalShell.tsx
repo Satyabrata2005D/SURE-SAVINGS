@@ -5,23 +5,21 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BadgeCheck,
   Bell,
-  FileSpreadsheet,
+  Clock,
   Globe,
   HeartPulse,
   LayoutDashboard,
   LifeBuoy,
-  Lock,
   LogOut,
   Menu,
   ReceiptText,
   Settings,
-  Shield,
-  ShieldCheck,
+  ShieldAlert,
   Sparkles,
   Target,
   TrendingUp,
-  Wallet,
   X,
 } from "lucide-react";
 import { useLocale } from "@/components/providers/LocaleProvider";
@@ -47,6 +45,8 @@ interface CustomerSessionInfo {
   incomeRangeLabel?: string | null;
   onboardingStep?: number;
   onboardingCompleted?: boolean;
+  kycVerified?: boolean;
+  kycStatus?: string;
 }
 
 export function CustomerPortalShell({ children }: { children: React.ReactNode }) {
@@ -77,6 +77,8 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
             incomeRangeLabel: json.data.income_range_label ?? null,
             onboardingStep: json.data.onboarding_step ?? 1,
             onboardingCompleted: Boolean(json.data.onboarding_completed_at),
+            kycVerified: Boolean(json.data.kycVerified ?? json.data.legal_name_verified),
+            kycStatus: String(json.data.latestKyc?.status ?? "NOT_SUBMITTED"),
           });
         }
       } catch {
@@ -106,19 +108,15 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
   const coreNavItems = [
     { href: "/app/dashboard", label: t.portalNav.dashboard, icon: LayoutDashboard },
     { href: "/app/goals", label: t.portalNav.goals, icon: Target },
-    { href: "/app/income", label: t.portalNav.income, icon: Wallet },
     { href: "/app/emergency", label: t.portalNav.emergency, icon: HeartPulse },
-    { href: "/app/commitments", label: t.portalNav.commitments, icon: Lock },
     { href: "/app/receivables", label: t.portalNav.receivables, icon: ReceiptText },
   ];
 
   const utilityNavItems = [
     { href: "/app/analytics", label: t.portalNav.analytics, icon: TrendingUp },
-    { href: "/app/reports", label: t.portalNav.reports, icon: FileSpreadsheet },
     { href: "/app/ai", label: t.portalNav.ai, icon: Sparkles },
     { href: "/app/notifications", label: t.portalNav.notifications, icon: Bell },
     { href: "/app/support", label: t.portalNav.support, icon: LifeBuoy },
-    { href: "/app/privacy", label: t.portalNav.privacy, icon: Shield },
     { href: "/app/settings", label: t.portalNav.settings, icon: Settings },
   ];
 
@@ -183,15 +181,32 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
                       <span className="block text-[9.5px] uppercase tracking-[0.14em] text-[#a9b77f]">
                         Customer Vault
                       </span>
-                      <p className="truncate text-sm font-medium text-white">
-                        {customer?.fullLegalName ?? "Loading…"}
+                      <p className="flex items-center gap-1 truncate text-sm font-medium text-white">
+                        <span className="truncate">{customer?.fullLegalName ?? "Loading…"}</span>
+                        {customer?.kycVerified && (
+                          <BadgeCheck
+                            className="h-4 w-4 shrink-0 text-[#6ee78f]"
+                            aria-label="KYC Verified"
+                          />
+                        )}
                       </p>
                       <p className="font-mono text-[10.5px] text-white/75">
                         {customer?.customerCode ?? "SS-…"}
                       </p>
                     </div>
                   </div>
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#a9b77f]" aria-hidden="true" />
+                  {customer?.kycVerified ? (
+                    <span
+                      title="KYC Verified — Authenticated & Real"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1f7a38]/90 px-2 py-0.5 text-[9.5px] font-semibold text-[#e6f9eb]"
+                    >
+                      ✓ Verified
+                    </span>
+                  ) : customer?.kycStatus === "UNDER_REVIEW" || customer?.kycStatus === "SUBMITTED" ? (
+                    <Clock className="h-4 w-4 shrink-0 text-amber-300" aria-label="KYC Under Review" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-200" aria-label="KYC Pending" />
+                  )}
                 </div>
                 {(customer?.professionGroupLabel || customer?.incomeRangeLabel) && (
                   <p className="mt-2 truncate border-t border-white/10 pt-2 text-[10px] text-white/75">
@@ -302,6 +317,35 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
             )}
 
             <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6 lg:p-7">
+              {customer && !customer.kycVerified && pathname !== "/app/settings" && (
+                <div
+                  className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${
+                    customer.kycStatus === "UNDER_REVIEW" || customer.kycStatus === "SUBMITTED"
+                      ? "border-amber-300/60 bg-amber-50/90 text-amber-900"
+                      : "border-[#b45309]/30 bg-[#fff8ee] text-[#5c3610]"
+                  }`}
+                >
+                  <span>
+                    {customer.kycStatus === "UNDER_REVIEW" || customer.kycStatus === "SUBMITTED" ? (
+                      <>
+                        <strong>KYC Under Admin Review:</strong> Your supporting government ID is being checked by our Admin KYC Verification Queue. Once approved, your green <strong>✓ Verified</strong> tick mark will appear.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Action Required — Complete KYC Verification:</strong> Upload your <strong>PAN Card &amp; Identity Card</strong> so our Admin KYC team can verify your account with a green <strong>✓ Verified</strong> tick mark.
+                      </>
+                    )}
+                  </span>
+                  <Link
+                    href="/app/settings#kyc-upload"
+                    className="rounded-full bg-[#292f21] px-4 py-1.5 font-semibold text-white hover:bg-black"
+                  >
+                    {customer.kycStatus === "UNDER_REVIEW" || customer.kycStatus === "SUBMITTED"
+                      ? "View KYC Status →"
+                      : "Upload PAN & ID →"}
+                  </Link>
+                </div>
+              )}
               {customer && !customer.onboardingCompleted && pathname !== "/app/onboarding" && (
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#485735]/30 bg-[#f4fdf6] px-4 py-3 text-xs text-[#292f21]">
                   <span>

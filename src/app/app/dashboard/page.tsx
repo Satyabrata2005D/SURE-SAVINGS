@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  BadgeCheck,
   CalendarDays,
   CheckCircle2,
   Coins,
@@ -50,22 +51,6 @@ interface GoalRow {
   };
 }
 
-interface IncomeSummary {
-  affordabilityProfile: {
-    committed_obligations_paise: string;
-    protected_cash_floor_paise: string;
-    period_days: number;
-  };
-  totals: {
-    totalIncomePaise: string;
-    totalExpensesPaise: string;
-    availableBeforeOptionalSavingsPaise: string;
-    availableSurplusPaise: string;
-    savingCeilingPaise: string;
-    affordableDailyPaise: string;
-  };
-}
-
 interface ReceivableItem {
   id: string;
   receivable_code: string;
@@ -86,17 +71,14 @@ interface ReceivableItem {
 interface DashboardState {
   customerName: string;
   customerCode: string;
+  kycVerified: boolean;
   environment: string;
   sixBalances: SixBalanceData;
   goals: GoalRow[];
   categoriesByGoal: Record<string, CategorySummary[]>;
-  income: IncomeSummary | null;
-  hasIncomeInputs: boolean;
-  hasExpenseInputs: boolean;
   receivables: ReceivableItem[];
   receivablesTotalPaise: string;
   emergencyPocketId: string | null;
-  primaryCommitmentId: string | null;
 }
 
 function getTimeGreetingIst(): string {
@@ -146,10 +128,6 @@ export default function CustomerDashboardPage() {
   const [planTargetRupees, setPlanTargetRupees] = useState("");
   const [planDays, setPlanDays] = useState("30");
   const [planStartDate, setPlanStartDate] = useState(todayIso);
-  const [planIncomeFreq, setPlanIncomeFreq] = useState<"DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "YEARLY">("DAILY");
-  const [planPeriodIncomeRupees, setPlanPeriodIncomeRupees] = useState("");
-  const [planExpensesRupees, setPlanExpensesRupees] = useState("");
-  const [planCashFloorRupees, setPlanCashFloorRupees] = useState("");
   const [planCategories, setPlanCategories] = useState<Array<{ name: string; rupees: string }>>([
     { name: "", rupees: "" },
   ]);
@@ -160,23 +138,19 @@ export default function CustomerDashboardPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [profRes, ledRes, goalsRes, incRes, recRes, emgRes, comRes] = await Promise.all([
+      const [profRes, ledRes, goalsRes, recRes, emgRes] = await Promise.all([
         fetch("/api/v1/profile/me", { cache: "no-store" }),
         fetch("/api/v1/ledger", { cache: "no-store" }),
         fetch("/api/v1/goals", { cache: "no-store" }),
-        fetch("/api/v1/income", { cache: "no-store" }),
         fetch("/api/v1/receivables", { cache: "no-store" }),
         fetch("/api/v1/emergency", { cache: "no-store" }),
-        fetch("/api/v1/commitments", { cache: "no-store" }),
       ]);
-      const [profJson, ledJson, goalsJson, incJson, recJson, emgJson, comJson] = await Promise.all([
+      const [profJson, ledJson, goalsJson, recJson, emgJson] = await Promise.all([
         profRes.json(),
         ledRes.json(),
         goalsRes.json(),
-        incRes.json(),
         recRes.json(),
         emgRes.json(),
-        comRes.json(),
       ]);
 
       const goalsList: GoalRow[] = goalsJson.success ? goalsJson.data.goals : [];
@@ -193,17 +167,16 @@ export default function CustomerDashboardPage() {
         setState({
           customerName: profJson.success ? profJson.data.full_legal_name : "Customer",
           customerCode: profJson.success ? profJson.data.customer_code : "",
+          kycVerified: Boolean(
+            profJson.success && (profJson.data.kycVerified ?? profJson.data.legal_name_verified),
+          ),
           environment: ledJson.data.environment,
           sixBalances: ledJson.data.sixBalances,
           goals: goalsList,
           categoriesByGoal,
-          income: incJson.success ? incJson.data : null,
-          hasIncomeInputs: Boolean(incJson.success && incJson.data?.sources?.length > 0),
-          hasExpenseInputs: Boolean(incJson.success && incJson.data?.expenses?.length > 0),
           receivables: recJson.success ? recJson.data.receivables : [],
           receivablesTotalPaise: recJson.success ? recJson.data.summary.totalOutstandingPaise : "0",
           emergencyPocketId: emgJson.success ? emgJson.data.pockets[0]?.id ?? null : null,
-          primaryCommitmentId: comJson.success ? comJson.data.commitments[0]?.id ?? null : null,
         });
 
         if (activeId && !selectedGoalIdRef.current) {
@@ -374,66 +347,11 @@ export default function CustomerDashboardPage() {
   async function handleSaveRealFinancialSetup(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
-    setBusyMsg("Saving goal, categories, and income plan…");
+    setBusyMsg("Saving goal and categories…");
     try {
       const periodDaysNum = Math.max(1, Math.min(3650, Number(planDays) || 30));
-      const periodIncomePaise = parseDecimalRupeesToPaise(planPeriodIncomeRupees).toString();
-      const expensesPaise = parseDecimalRupeesToPaise(planExpensesRupees).toString();
-      const cashFloorPaise = parseDecimalRupeesToPaise(planCashFloorRupees).toString();
       const targetPaise = parseDecimalRupeesToPaise(planTargetRupees).toString();
       const endDate = addDaysIso(planStartDate, periodDaysNum);
-
-      const srcRes = await fetch("/api/v1/income", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "SOURCE",
-          sourceName: `${planIncomeFreq} Income Stream`,
-          incomeFrequency: planIncomeFreq,
-          expectedAmountPaise: periodIncomePaise,
-          isVariable: true,
-        }),
-      }).then((r) => r.json());
-
-      if (srcRes.success && safeBigInt(periodIncomePaise) > 0n) {
-        await fetch("/api/v1/income", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: "ENTRY",
-            incomeSourceId: srcRes.data.id,
-            amountPaise: periodIncomePaise,
-            earningDate: planStartDate,
-            notes: `Recorded via Goal Setup (${planIncomeFreq})`,
-          }),
-        });
-      }
-
-      if (safeBigInt(expensesPaise) > 0n) {
-        await fetch("/api/v1/income", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: "EXPENSE",
-            expenseLabel: "Essential Expenses",
-            amountPaise: expensesPaise,
-            periodStart: planStartDate,
-            periodEnd: endDate,
-            recurring: true,
-          }),
-        });
-      }
-
-      await fetch("/api/v1/income", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "AFFORDABILITY_PROFILE",
-          committedObligationsPaise: "0",
-          protectedCashFloorPaise: cashFloorPaise,
-          periodDays: Math.min(365, periodDaysNum),
-        }),
-      });
 
       const initialCategories = planCategories
         .filter((c) => c.name.trim().length > 0)
@@ -526,29 +444,26 @@ export default function CustomerDashboardPage() {
 
   const activeGoal = state?.goals.find((g) => g.id === selectedGoalId) ?? state?.goals[0] ?? null;
   const activeGoalCategories = activeGoal ? state?.categoriesByGoal[activeGoal.id] ?? [] : [];
-  const primaryIncome = Number(safeBigInt(state?.income?.totals.totalIncomePaise));
-  const primaryExpenses = Number(safeBigInt(state?.income?.totals.totalExpensesPaise));
-  const safeCap = Number(safeBigInt(state?.income?.totals.savingCeilingPaise));
+  const plannedBal = Number(safeBigInt(state?.sixBalances.plannedAllocationPaise));
   const selfSaved = Number(safeBigInt(state?.sixBalances.selfReportedSavingsPaise));
   const verifiedBal = Number(safeBigInt(state?.sixBalances.verifiedDepositedBalancePaise));
   const emgBal = Number(safeBigInt(state?.sixBalances.availableEmergencyBalancePaise));
-  const maxBar = Math.max(primaryIncome, primaryExpenses, safeCap, selfSaved, verifiedBal, emgBal, 100);
+  const lockedBal = Number(safeBigInt(state?.sixBalances.lockedCommitmentBalancePaise));
+  const recBal = Number(safeBigInt(state?.receivablesTotalPaise));
+  const maxBar = Math.max(plannedBal, selfSaved, verifiedBal, emgBal, lockedBal, recBal, 100);
 
   const distBars = [
-    { label: "Income", val: primaryIncome, color: "linear-gradient(180deg,#292f21,#485735)" },
-    { label: "Expenses", val: primaryExpenses, color: "linear-gradient(180deg,#a9b77f,#75864d)" },
-    { label: "70% Cap", val: safeCap, color: "linear-gradient(180deg,#8c9cb7,#5f708d)" },
+    { label: "Planned", val: plannedBal, color: "linear-gradient(180deg,#292f21,#485735)" },
     { label: "Reported", val: selfSaved, color: "linear-gradient(180deg,#b7c58f,#93a867)" },
     { label: "Verified", val: verifiedBal, color: "linear-gradient(180deg,#485735,#292f21)" },
     { label: "Emergency", val: emgBal, color: "linear-gradient(180deg,#c5b89d,#8f8266)" },
+    { label: "Locked", val: lockedBal, color: "linear-gradient(180deg,#8c9cb7,#5f708d)" },
+    { label: "To Collect", val: recBal, color: "linear-gradient(180deg,#a9b77f,#75864d)" },
   ];
 
   const completedGoals = (state?.goals ?? []).filter(
     (g) => g.status === "COMPLETED" || safeBigInt(g.metrics?.remainingPaise ?? "1") === 0n,
   );
-
-  const periodDaysCount = state?.income?.affordabilityProfile?.period_days || 30;
-  const avgDailyIncomePaise = safeBigInt(state?.income?.totals.totalIncomePaise) / BigInt(Math.max(1, periodDaysCount));
 
   const filteredReceivables = (state?.receivables ?? [])
     .filter((r) => !r.archived_at)
@@ -569,9 +484,20 @@ export default function CustomerDashboardPage() {
           <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#585c58]">
             CUSTOMER FINANCIAL WORKSPACE · PERSONALIZED LIVE LEDGER
           </p>
-          <h1 className="mt-1 text-2xl font-normal tracking-[-0.02em] text-[#181b16] sm:text-3xl">
-            {getTimeGreetingIst()},{" "}
-            <span className="font-semibold text-[#485735]">{state?.customerName || "Customer"}</span>.
+          <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-normal tracking-[-0.02em] text-[#181b16] sm:text-3xl">
+            <span>
+              {getTimeGreetingIst()},{" "}
+              <span className="font-semibold text-[#485735]">{state?.customerName || "Customer"}</span>.
+            </span>
+            {state?.kycVerified && (
+              <span
+                title="KYC Verified — Government ID approved by Admin"
+                className="inline-flex items-center gap-1 rounded-full border border-[#485735]/30 bg-[#e6f6e9] px-2.5 py-0.5 text-xs font-semibold text-[#1f5c2d]"
+              >
+                <BadgeCheck className="h-3.5 w-3.5 text-[#1f7a38]" aria-hidden="true" />
+                <span>Verified</span>
+              </span>
+            )}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -631,10 +557,10 @@ export default function CustomerDashboardPage() {
               </div>
             </div>
             <Link
-              href="/app/commitments"
+              href={`/app/goals/${completedGoals[0].id}`}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#292f21] px-5 text-xs font-semibold text-white hover:bg-black"
             >
-              <span>Withdraw Goal Funds</span>
+              <span>View Goal &amp; PDF</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -649,7 +575,7 @@ export default function CustomerDashboardPage() {
                 USER-DEFINED GOAL &amp; CATEGORY PLANNER
               </p>
               <h2 className="text-lg font-medium text-[#1e1e1c]">
-                Enter Your Goal, Income Stream &amp; Categories
+                Enter Your Goal &amp; Categories
               </h2>
               <p className="text-[11px] text-[#585c58]">
                 Inspiration examples: medical reserve, monthly house rent, or personal purchase. Define only what applies to you.
@@ -710,62 +636,6 @@ export default function CustomerDashboardPage() {
                   required
                   value={planStartDate}
                   onChange={(e) => setPlanStartDate(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label htmlFor="s-freq" className="block text-xs font-medium">
-                  GOAL-02 · How You Earn
-                </label>
-                <select
-                  id="s-freq"
-                  value={planIncomeFreq}
-                  onChange={(e) => setPlanIncomeFreq(e.target.value as typeof planIncomeFreq)}
-                  className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-                >
-                  <option value="DAILY">Daily</option>
-                  <option value="WEEKLY">Weekly</option>
-                  <option value="MONTHLY">Monthly</option>
-                  <option value="QUARTERLY">Quarterly</option>
-                  <option value="YEARLY">Yearly</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="s-inc" className="block text-xs font-medium">
-                  GOAL-03 · Average Income (₹)
-                </label>
-                <input
-                  id="s-inc"
-                  type="number"
-                  min="0"
-                  value={planPeriodIncomeRupees}
-                  onChange={(e) => setPlanPeriodIncomeRupees(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label htmlFor="s-exp" className="block text-xs font-medium">
-                  Essential Expenses (₹)
-                </label>
-                <input
-                  id="s-exp"
-                  type="number"
-                  min="0"
-                  value={planExpensesRupees}
-                  onChange={(e) => setPlanExpensesRupees(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label htmlFor="s-floor" className="block text-xs font-medium">
-                  CUR-01 · Protected Cash Floor (₹)
-                </label>
-                <input
-                  id="s-floor"
-                  type="number"
-                  min="0"
-                  value={planCashFloorRupees}
-                  onChange={(e) => setPlanCashFloorRupees(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 text-xs"
                 />
               </div>
@@ -870,9 +740,7 @@ export default function CustomerDashboardPage() {
                         <span className="text-xs font-normal text-white/70">/day</span>
                       </p>
                       <p className="mt-0.5 text-[11px] text-white/75">
-                        {state.hasIncomeInputs
-                          ? <>Avg daily income: <strong className="font-mono">{formatInrPaise(avgDailyIncomePaise)}</strong> · Formula: (X − S) ÷ D</>
-                          : "Provisional target — add income & cash floor in Income & Affordability."}
+                        Formula: (Goal − Saved) ÷ Days left
                       </p>
                     </div>
                   ) : (
@@ -890,7 +758,7 @@ export default function CustomerDashboardPage() {
                 </div>
               </div>
 
-              <div className="mt-5 grid grid-cols-2 gap-2 border-t border-white/15 pt-4 sm:grid-cols-4">
+              <div className="mt-5 grid grid-cols-3 gap-2 border-t border-white/15 pt-4">
                 <Link
                   href="/app/goals"
                   className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-center text-[11px] font-medium hover:bg-white/20"
@@ -898,22 +766,16 @@ export default function CustomerDashboardPage() {
                   Goal Calendar
                 </Link>
                 <Link
-                  href="/app/income"
+                  href="/app/receivables"
                   className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-center text-[11px] font-medium hover:bg-white/20"
                 >
-                  Income &amp; 70% Rule
+                  Money to Collect
                 </Link>
                 <Link
                   href="/app/emergency"
                   className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-center text-[11px] font-medium hover:bg-white/20"
                 >
                   Emergency Fund
-                </Link>
-                <Link
-                  href="/app/commitments"
-                  className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-center text-[11px] font-medium hover:bg-white/20"
-                >
-                  Locked Fund Rules
                 </Link>
               </div>
             </div>
@@ -924,9 +786,9 @@ export default function CustomerDashboardPage() {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#585c58]">
-                    CUR-01 · 70% SURPLUS BUDGET BREAKDOWN
+                    SAVINGS &amp; COLLECTIONS BREAKDOWN
                   </p>
-                  <h2 className="text-base font-medium text-[#1e1e1c]">Your Real Financial Distribution</h2>
+                  <h2 className="text-base font-medium text-[#1e1e1c]">Your Balance Distribution</h2>
                 </div>
                 <Link href="/app/analytics" className="text-xs font-medium text-[#485735] underline underline-offset-4">
                   What-If Forecast →
@@ -934,9 +796,9 @@ export default function CustomerDashboardPage() {
               </div>
 
               <div className="mt-4 grid grid-cols-6 items-end gap-2.5 h-24 pt-2">
-                {primaryIncome === 0 && primaryExpenses === 0 && selfSaved === 0 && verifiedBal === 0 && emgBal === 0 ? (
+                {plannedBal === 0 && selfSaved === 0 && verifiedBal === 0 && emgBal === 0 && lockedBal === 0 && recBal === 0 ? (
                   <div className="col-span-6 flex h-full items-center justify-center rounded-xl border border-dashed border-black/15 bg-[#f7f7f5] px-4 text-center text-xs text-[#585c58]">
-                    You haven&apos;t added income, expenses, or savings records yet. Add records to render your real financial chart.
+                    You haven&apos;t added goals, savings, reserves, or collections yet. Add records to render your chart.
                   </div>
                 ) : (
                   distBars.map((b) => {
@@ -1146,11 +1008,11 @@ export default function CustomerDashboardPage() {
                 <h2 className="mt-0.5 text-lg font-medium text-[#1e1e1c]">Goal Commitment Summary</h2>
               </div>
               <Link
-                href="/app/commitments"
+                href="/app/goals"
                 className="inline-flex items-center gap-1 rounded-full border border-black/15 bg-[#f7f7f5] px-3 py-1 text-[11px] font-medium text-[#1e1e1c]"
               >
-                <Lock className="h-3 w-3 text-[#485735]" />
-                Unlock Rules
+                <Target className="h-3 w-3 text-[#485735]" />
+                All Goals
               </Link>
             </div>
 
@@ -1217,11 +1079,11 @@ export default function CustomerDashboardPage() {
             <div className="flex items-center gap-2 text-[#292f21]">
               <ShieldCheck className="h-4 w-4 shrink-0 text-[#485735]" />
               <span>
-                <strong>LOCK-02 / LOCK-06:</strong> Goal reserves stay locked until completion. Emergency unlock goes through Support &amp; Admin approval.
+                <strong>Time-Locked Emergency Fund:</strong> Withdraw after maturity, or request Admin Portal approval before maturity.
               </span>
             </div>
-            <Link href="/app/commitments" className="shrink-0 font-semibold text-[#485735] underline">
-              Request Unlock →
+            <Link href="/app/emergency" className="shrink-0 font-semibold text-[#485735] underline">
+              Open Emergency Fund →
             </Link>
           </div>
         </div>

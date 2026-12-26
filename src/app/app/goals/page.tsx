@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, CheckCircle2, Download, Plus } from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
 
 interface GoalItem {
@@ -14,6 +14,7 @@ interface GoalItem {
   startDate: string;
   endDate: string;
   status: string;
+  completedAt?: string | null;
   metrics: {
     selfReportedPaise: string;
     verifiedPaise: string;
@@ -214,41 +215,138 @@ export default function GoalsListPage() {
           You haven&apos;t created a savings goal yet. Create your first savings goal to begin.
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {goals.map((g) => (
-            <Link
-              key={g.id}
-              href={`/app/goals/${g.id}`}
-              className="rounded-[24px] border border-black/[0.08] bg-white p-5 shadow-sm transition hover:border-[#485735]"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-semibold text-[#1e1e1c]">{g.goalName}</h3>
-                <span className="rounded-full bg-[#f4fdf6] px-2.5 py-0.5 text-[11px] font-medium text-[#485735]">
-                  {g.status} · {g.metrics.remainingDays}d left
-                </span>
-              </div>
-              {g.description && <p className="mt-1 text-xs text-[#585c58]">{g.description}</p>}
-              <div className="mt-4 grid grid-cols-3 gap-2 text-xs font-mono">
-                <div>
-                  <span className="block font-sans text-[10.5px] text-[#585c58]">Target</span>
-                  <strong className="text-[#1e1e1c]">{formatInrPaise(g.targetAmountPaise)}</strong>
+        (() => {
+          const isGoalDone = (g: GoalItem) =>
+            g.status === "COMPLETED" || BigInt(g.metrics.remainingPaise || "1") === 0n;
+          const activeGoals = goals.filter((g) => !isGoalDone(g));
+          const completedGoals = goals.filter(isGoalDone);
+
+          return (
+            <div className="space-y-8">
+              {activeGoals.length > 0 && (
+                <div className="space-y-3">
+                  <h2 className="text-sm font-semibold text-[#1e1e1c]">
+                    Active Goals ({activeGoals.length})
+                  </h2>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {activeGoals.map((g) => (
+                      <div
+                        key={g.id}
+                        className="rounded-[24px] border border-black/[0.08] bg-white p-5 shadow-sm transition hover:border-[#485735]"
+                      >
+                        <Link href={`/app/goals/${g.id}`} className="block">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-base font-semibold text-[#1e1e1c]">{g.goalName}</h3>
+                            <span className="rounded-full bg-[#f4fdf6] px-2.5 py-0.5 text-[11px] font-medium text-[#485735]">
+                              {g.status} · {g.metrics.remainingDays}d left
+                            </span>
+                          </div>
+                          {g.description && <p className="mt-1 text-xs text-[#585c58]">{g.description}</p>}
+                          <div className="mt-4 grid grid-cols-3 gap-2 text-xs font-mono">
+                            <div>
+                              <span className="block font-sans text-[10.5px] text-[#585c58]">Target</span>
+                              <strong className="text-[#1e1e1c]">{formatInrPaise(g.targetAmountPaise)}</strong>
+                            </div>
+                            <div>
+                              <span className="block font-sans text-[10.5px] text-[#585c58]">Remaining</span>
+                              <strong className="text-[#1e1e1c]">{formatInrPaise(g.metrics.remainingPaise)}</strong>
+                            </div>
+                            <div>
+                              <span className="block font-sans text-[10.5px] text-[#585c58]">Daily Target</span>
+                              <strong className="text-[#485735]">{formatInrPaise(g.metrics.requiredDailyPaise)}/d</strong>
+                            </div>
+                          </div>
+                        </Link>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/10 pt-2.5 text-xs">
+                          <Link
+                            href={`/app/goals/${g.id}`}
+                            className="inline-flex items-center gap-1 font-medium text-[#485735] hover:underline"
+                          >
+                            <span>Open Categories, Participants &amp; Calendar</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                          <a
+                            href={`/api/v1/goals/${g.id}/report-pdf`}
+                            download
+                            className="inline-flex items-center gap-1 rounded-full border border-black/15 px-3 py-1 text-[11px] font-medium text-[#1e1e1c] hover:bg-[#f4fdf6]"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>Export PDF</span>
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div>
-                  <span className="block font-sans text-[10.5px] text-[#585c58]">Remaining</span>
-                  <strong className="text-[#1e1e1c]">{formatInrPaise(g.metrics.remainingPaise)}</strong>
+              )}
+
+              {completedGoals.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-[#485735]" />
+                    <h2 className="text-sm font-semibold text-[#1e1e1c]">
+                      Completed &amp; Expired Goals ({completedGoals.length})
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {completedGoals.map((g) => (
+                      <div
+                        key={g.id}
+                        className="rounded-[24px] border border-[#485735]/30 bg-[#f6faf3] p-5 shadow-sm"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-base font-semibold text-[#1e1e1c]">{g.goalName}</h3>
+                          <span className="rounded-full bg-[#292f21] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#ededd2]">
+                            COMPLETED · EXPIRED
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-[#585c58]">
+                          Target reached — this goal is automatically expired and archived for read-only history.
+                          {g.completedAt ? ` Completed on ${g.completedAt.slice(0, 10)}.` : ""}
+                        </p>
+                        <div className="mt-4 grid grid-cols-3 gap-2 text-xs font-mono">
+                          <div>
+                            <span className="block font-sans text-[10.5px] text-[#585c58]">Target</span>
+                            <strong className="text-[#1e1e1c]">{formatInrPaise(g.targetAmountPaise)}</strong>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10.5px] text-[#585c58]">Saved</span>
+                            <strong className="text-[#485735]">
+                              {formatInrPaise(
+                                (BigInt(g.metrics.selfReportedPaise || "0") + BigInt(g.metrics.verifiedPaise || "0")).toString(),
+                              )}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="block font-sans text-[10.5px] text-[#585c58]">Remaining</span>
+                            <strong className="text-[#1e1e1c]">₹0</strong>
+                          </div>
+                        </div>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#485735]/15 pt-3 text-xs">
+                          <Link
+                            href={`/app/goals/${g.id}`}
+                            className="inline-flex items-center gap-1 font-medium text-[#485735] hover:underline"
+                          >
+                            <span>View History</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                          <a
+                            href={`/api/v1/goals/${g.id}/report-pdf`}
+                            download
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1e1e1c] px-4 py-1.5 text-[11px] font-semibold text-white hover:bg-[#292f21]"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download PDF Report</span>
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div>
-                  <span className="block font-sans text-[10.5px] text-[#585c58]">Daily Target</span>
-                  <strong className="text-[#485735]">{formatInrPaise(g.metrics.requiredDailyPaise)}/d</strong>
-                </div>
-              </div>
-              <div className="mt-3 flex items-center justify-between border-t border-black/10 pt-2.5 text-xs text-[#485735]">
-                <span>Open Categories, Participants &amp; Calendar</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </div>
-            </Link>
-          ))}
-        </div>
+              )}
+            </div>
+          );
+        })()
       )}
     </div>
   );

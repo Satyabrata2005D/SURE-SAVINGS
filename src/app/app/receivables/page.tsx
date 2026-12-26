@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import {
+  CalendarClock,
+  Check,
   CheckCircle2,
   Download,
-  ExternalLink,
   Filter,
   MessageSquare,
   Plus,
@@ -14,10 +14,16 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import { ConfirmModalDialog } from "@/components/design-system/CorePrimitives";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
+
+interface PaymentMini {
+  amountPaise: string;
+  paymentDate: string;
+}
 
 interface InstallmentRow {
   id: string;
@@ -30,6 +36,7 @@ interface InstallmentRow {
   approved_adjustment_cache_paise: string;
   outstanding_amount_paise: string;
   status: string;
+  payments?: PaymentMini[];
 }
 
 interface ReceivableAccountRow {
@@ -44,9 +51,14 @@ interface ReceivableAccountRow {
   frequency: string | null;
   expected_amount_paise: string | null;
   next_due_date: string | null;
+  upcomingDueDate?: string | null;
+  upcomingNextCycleDate?: string | null;
+  upcomingBaseAmountPaise?: string;
+  isRecurring?: boolean;
   archived_at: string | null;
   carryForwardNextPaise?: string;
   latestInstallment: InstallmentRow | null;
+  previousInstallment?: InstallmentRow | null;
 }
 
 interface ReminderRow {
@@ -73,6 +85,17 @@ const FREQUENCIES = [
   { value: "YEARLY", label: "Yearly" },
 ] as const;
 
+function getWindowLabel(isoDate: string | null | undefined, frequency: string | null): string | null {
+  if (!isoDate || frequency !== "MONTHLY") return null;
+  const parts = isoDate.split("-");
+  if (parts.length !== 3) return null;
+  const day = Number(parts[2]);
+  if (Number.isNaN(day) || day > 10) return null;
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const mIdx = Math.max(0, Math.min(11, Number(parts[1]) - 1));
+  return `Window: 1–10 ${monthNames[mIdx]}`;
+}
+
 export default function ReceivablesPage() {
   const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
@@ -92,6 +115,20 @@ export default function ReceivablesPage() {
   const [receivables, setReceivables] = useState<ReceivableAccountRow[]>([]);
   const [reminders, setReminders] = useState<ReminderRow[]>([]);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
+
+  // Multi-select state for student / payer PDF export (e.g. 1..100)
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [rangeFrom, setRangeFrom] = useState("1");
+  const [rangeTo, setRangeTo] = useState("");
+  const [pdfBusy, setPdfBusy] = useState(false);
+
+  // One-Time Payment Completed Pop-Up (Save vs Clear/Delete choice)
+  const [oneTimeModal, setOneTimeModal] = useState<{
+    receivableAccountId: string;
+    receivableCode: string;
+    payerName: string;
+    amountPaise: string;
+  } | null>(null);
 
   // ADV-09 Collect & Save banner after marking YES
   const [collectOffer, setCollectOffer] = useState<{
@@ -137,6 +174,12 @@ export default function ReceivablesPage() {
       setSummary(recRes.data.summary);
       setReceivables(recRes.data.receivables);
       setReminders(recRes.data.reminders);
+      const validIds = new Set(
+        (recRes.data.receivables as ReceivableAccountRow[])
+          .filter((r) => !r.archived_at)
+          .map((r) => r.id),
+      );
+      setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
     }
     if (goalsRes.success) {
       setGoalsList(goalsRes.data.goals);
@@ -146,6 +189,50 @@ export default function ReceivablesPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const activeRows = receivables
+    .filter((r) => !r.archived_at)
+    .sort((a, b) => {
+      if (sortBy === "NAME") return a.payer_name.localeCompare(b.payer_name);
+      if (sortBy === "DUE") {
+        const oa = BigInt(a.latestInstallment?.outstanding_amount_paise ?? "0");
+        const ob = BigInt(b.latestInstallment?.outstanding_amount_paise ?? "0");
+        return oa === ob ? 0 : oa > ob ? -1 : 1;
+      }
+      return a.receivable_code.localeCompare(b.receivable_code);
+    });
+
+  const allSelected =
+    activeRows.length > 0 && activeRows.every((r) => selectedIds.includes(r.id));
+
+  function toggleRowSelection(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(activeRows.map((r) => r.id));
+    }
+  }
+
+  function applyRangeSelection() {
+    const startIdx = Math.max(1, Number(rangeFrom) || 1);
+    const endIdx = Math.min(activeRows.length, Number(rangeTo) || activeRows.length);
+    if (activeRows.length === 0 || startIdx > endIdx) {
+      setFeedback({ kind: "err", msg: `Enter a valid range between 1 and ${activeRows.length}.` });
+      return;
+    }
+    const picked = activeRows.slice(startIdx - 1, endIdx).map((r) => r.id);
+    setSelectedIds(picked);
+    setFeedback({
+      kind: "ok",
+      msg: `Selected ${picked.length} record(s) (#${startIdx} to #${endIdx}) for PDF export.`,
+    });
+  }
 
   async function handleCreatePayer(e: React.FormEvent) {
     e.preventDefault();
@@ -204,10 +291,28 @@ export default function ReceivablesPage() {
       return;
     }
 
-    setFeedback({
-      kind: "ok",
-      msg: `Recorded YES (${formatInrPaise(paidPaise)}) received from ${row.payer_name} on ${todayIso} (${row.receivable_code}). Ready for Excel export (COL-04).`,
-    });
+    if (res.data?.oneTimeCompleted) {
+      setOneTimeModal({
+        receivableAccountId: row.id,
+        receivableCode: row.receivable_code,
+        payerName: row.payer_name,
+        amountPaise: paidPaise,
+      });
+      setFeedback({
+        kind: "ok",
+        msg: `One-time payment (${formatInrPaise(paidPaise)}) from ${row.payer_name} is completely cleared! Choose Save or Clear in the pop-up.`,
+      });
+    } else if (res.data?.nextInstallment) {
+      setFeedback({
+        kind: "ok",
+        msg: `Payment done (✓ ${formatInrPaise(paidPaise)}) for ${row.payer_name}. Next upcoming payment automatically scheduled for ${res.data.nextInstallment.dueDate} (${formatInrPaise(res.data.nextInstallment.totalDuePaise)}).`,
+      });
+    } else {
+      setFeedback({
+        kind: "ok",
+        msg: `Recorded payment (${formatInrPaise(paidPaise)}) received from ${row.payer_name} on ${todayIso}.`,
+      });
+    }
 
     // Offer ADV-09 Collect & Save into active Goal if one exists
     if (goalsList[0]) {
@@ -242,13 +347,17 @@ export default function ReceivablesPage() {
       return;
     }
 
+    const nextMsg = res.data?.nextInstallment
+      ? ` Overdue amount added to next upcoming payment (${res.data.nextInstallment.dueDate}: ${formatInrPaise(res.data.nextInstallment.totalDuePaise)}).`
+      : "";
+
     setFeedback({
       kind: "ok",
-      msg: `Marked NO (Unpaid) for ${row.payer_name}. Pending SMS routed to ${
+      msg: `Marked NO (✗ Unpaid) for ${row.payer_name}. Notice routed to ${
         res.data?.autoReminder?.recipient_type === "PARENT_OR_GUARDIAN"
           ? "Parent/Guardian (ADV-12)"
           : res.data?.autoReminder?.recipient_reference_masked ?? "registered phone"
-      }. Carry-forward preview updated (COL-05 / COL-06).`,
+      }.${nextMsg}`,
     });
     await loadData();
   }
@@ -280,106 +389,112 @@ export default function ReceivablesPage() {
     }
   }
 
-  async function handleRemovePayer(row: ReceivableAccountRow) {
+  async function handleRemovePayerById(accountId: string, name: string, code: string) {
     const res = await fetch("/api/v1/receivables", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "DELETE_RECEIVABLE",
-        receivableAccountId: row.id,
+        receivableAccountId: accountId,
       }),
     }).then((r) => r.json());
     if (res.success) {
+      setSelectedIds((prev) => prev.filter((id) => id !== accountId));
       setFeedback({
         kind: "ok",
-        msg: `Removed ${row.payer_name} (${row.receivable_code}) from active Money to Collect list (COL-08; historical audit preserved).`,
+        msg: `Cleared & removed ${name} (${code}) from Money to Collect.`,
       });
       await loadData();
     }
   }
 
-  async function handleExportSheet(format: "XLSX" | "CSV" | "PDF") {
-    setFeedback(null);
-    const res = await fetch("/api/v1/reports/exports", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ format, section: "RECEIVABLES" }),
-    }).then((r) => r.json());
-    if (!res.success) {
-      setFeedback({ kind: "err", msg: "Could not export sheet." });
+  async function handleExportSelectedPdf() {
+    const idsToExport = selectedIds.length > 0 ? selectedIds : activeRows.map((r) => r.id);
+    if (idsToExport.length === 0) {
+      setFeedback({ kind: "err", msg: "No payers available to export." });
       return;
     }
-    setFeedback({
-      kind: "ok",
-      msg: `Generated ${res.data.file_name} (${format}). Downloading now…`,
-    });
-    window.open(res.data.downloadUrl, "_blank");
-  }
-
-  const activeRows = receivables
-    .filter((r) => !r.archived_at)
-    .sort((a, b) => {
-      if (sortBy === "NAME") return a.payer_name.localeCompare(b.payer_name);
-      if (sortBy === "DUE") {
-        const oa = BigInt(a.latestInstallment?.outstanding_amount_paise ?? "0");
-        const ob = BigInt(b.latestInstallment?.outstanding_amount_paise ?? "0");
-        return oa === ob ? 0 : oa > ob ? -1 : 1;
+    setPdfBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/v1/receivables/report-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountIds: idsToExport }),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        setFeedback({ kind: "err", msg: errJson?.error?.message || "Could not export PDF." });
+        return;
       }
-      return a.receivable_code.localeCompare(b.receivable_code);
-    });
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sure-savings-receivables-${todayIso}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setFeedback({
+        kind: "ok",
+        msg: `Exported PDF statement for ${idsToExport.length} selected student/payer record(s).`,
+      });
+    } finally {
+      setPdfBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#485735]">
-            SECTION 8 · COL-01 TO COL-10 &amp; ADV-09 / ADV-10 / ADV-12
+            CONTINUOUS RECURRING COLLECTION &amp; SELECTED PDF STATEMENT
           </p>
-        <h1 className="mt-1 text-2xl font-normal tracking-[-0.02em] text-[#181b16] sm:text-3xl">
-          Money to Collect — Money to Receive Ledger
-        </h1>
+          <h1 className="mt-1 text-2xl font-normal tracking-[-0.02em] text-[#181b16] sm:text-3xl">
+            Money to Collect — Money to Receive Ledger
+          </h1>
           <p className="mt-1 text-xs text-[#585c58]">
-            Track tuition students, tenants, and personal repayments. Use Yes (received + Excel log) or No (auto SMS + unpaid carry-forward).
+            Recurring plans (Daily, Weekly, Monthly, etc.) automatically schedule the next upcoming payment until you delete the ID. Unpaid fees carry forward into the next payment.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => void handleExportSheet("XLSX")}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#292f21] px-4 text-xs font-semibold text-white hover:bg-black"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Export Excel Sheet (.xlsx)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExportSheet("CSV")}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-black/15 bg-white px-4 text-xs font-medium text-[#1e1e1c] hover:bg-[#ededd2]"
-          >
-            CSV
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={pdfBusy || activeRows.length === 0}
+          onClick={() => void handleExportSelectedPdf()}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#292f21] px-5 text-xs font-semibold text-white hover:bg-black disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>
+            {pdfBusy
+              ? "Generating PDF..."
+              : selectedIds.length > 0
+                ? `Export Selected to PDF (${selectedIds.length})`
+                : `Export All to PDF (${activeRows.length})`}
+          </span>
+        </button>
       </div>
 
-      {/* Month-End Summary Cards (COL-07) */}
+      {/* Month-End Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Active Payers</p>
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Active Payers / IDs</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#1e1e1c]">{summary.activePayersCount}</p>
         </div>
         <div className="rounded-2xl border border-[#485735]/20 bg-[#f4fdf6] p-4 shadow-sm">
-          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#2f5d24]">COL-07 · Paid (Yes)</p>
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#2f5d24]">Total Collected (✓ Paid)</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#292f21]">
-            {summary.paidCount} <span className="text-xs font-normal text-[#585c58]">({formatInrPaise(summary.totalPaidPaise)})</span>
+            {formatInrPaise(summary.totalPaidPaise)}
           </p>
         </div>
         <div className="rounded-2xl border border-[#b43c3c]/20 bg-[#fdf7f7] p-4 shadow-sm">
-          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#8b2828]">COL-07 · Unpaid (No / Due)</p>
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#8b2828]">Active Due / Unpaid</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#8b2828]">{summary.unpaidCount}</p>
         </div>
         <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Total Outstanding</p>
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Current Cycle Outstanding</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#1e1e1c]">
             {formatInrPaise(summary.totalOutstandingPaise)}
           </p>
@@ -425,12 +540,12 @@ export default function ReceivablesPage() {
         </div>
       )}
 
-      {/* Add New Payer Form (COL-01, COL-02, ADV-12) */}
+      {/* Add New Payer Form */}
       <section className="rounded-[24px] border border-black/[0.08] bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-medium text-[#1e1e1c]">
             <Plus className="h-4 w-4 text-[#485735]" />
-            Add Person / Payer (COL-01 &amp; COL-02)
+            Add Person / Student (COL-01 &amp; COL-02)
           </h2>
           <span className="text-[11px] text-[#585c58]">Unique Serial ID auto-assigned (REC-*)</span>
         </div>
@@ -478,7 +593,7 @@ export default function ReceivablesPage() {
           </div>
           <div>
             <label htmlFor="rec-freq" className="block text-xs font-medium">
-              COL-02 · Payment Frequency *
+              Payment Frequency *
             </label>
             <select
               id="rec-freq"
@@ -586,7 +701,7 @@ export default function ReceivablesPage() {
         </form>
       </section>
 
-      {/* Search & Filter Toolbar (COL-09, COL-10) */}
+      {/* Search, Filter, Range Select & Table */}
       <section className="rounded-[24px] border border-black/[0.08] bg-white p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -596,8 +711,8 @@ export default function ReceivablesPage() {
                 type="search"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                placeholder="Search ID, name, phone, purpose (COL-09)…"
-                className="w-64 rounded-full border border-black/15 bg-[#f7f7f5] py-1.5 pl-8 pr-3 text-xs"
+                placeholder="Search ID, name, phone, purpose…"
+                className="w-60 rounded-full border border-black/15 bg-[#f7f7f5] py-1.5 pl-8 pr-3 text-xs"
               />
             </label>
             <select
@@ -607,10 +722,10 @@ export default function ReceivablesPage() {
               className="rounded-full border border-black/15 bg-[#f7f7f5] px-3 py-1.5 text-xs"
             >
               <option value="">All Statuses</option>
-              <option value="DUE">Due</option>
-              <option value="OVERDUE">Overdue (Unpaid Carry-Forward)</option>
+              <option value="DUE">Due / Upcoming</option>
+              <option value="OVERDUE">Overdue (✗ Unpaid)</option>
               <option value="PARTIALLY_PAID">Partially Paid</option>
-              <option value="PAID">Paid</option>
+              <option value="PAID">Paid (✓ Done)</option>
             </select>
             <select
               aria-label="Filter by frequency"
@@ -627,9 +742,9 @@ export default function ReceivablesPage() {
             </select>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-[#585c58]">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#585c58]">
             <Filter className="h-3.5 w-3.5" />
-            <span>Sort (COL-10):</span>
+            <span>Sort:</span>
             {(["CODE", "NAME", "DUE"] as const).map((s) => (
               <button
                 key={s}
@@ -645,61 +760,228 @@ export default function ReceivablesPage() {
           </div>
         </div>
 
-        {/* Spreadsheet-like Table (Desktop) & Clean Cards */}
+        {/* Teacher Multi-Select Bar (Select 1 to 100 IDs for PDF Export) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#485735]/20 bg-[#f6faf3] px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSelectAll}
+              className="rounded-full border border-black/15 bg-white px-3 py-1 text-[11px] font-semibold text-[#1e1e1c] hover:bg-[#ededd2]"
+            >
+              {allSelected ? "Unselect All" : `Select All (${activeRows.length})`}
+            </button>
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-[11px] text-[#585c58] underline"
+              >
+                Clear ({selectedIds.length})
+              </button>
+            )}
+            <span className="text-[11px] text-[#585c58]">Select range (#):</span>
+            <input
+              type="number"
+              min="1"
+              max={Math.max(1, activeRows.length)}
+              value={rangeFrom}
+              onChange={(e) => setRangeFrom(e.target.value)}
+              aria-label="Select range from"
+              className="w-14 rounded-lg border border-black/15 bg-white px-2 py-1 text-center font-mono text-[11px]"
+            />
+            <span className="text-[11px] text-[#585c58]">to</span>
+            <input
+              type="number"
+              min="1"
+              max={Math.max(1, activeRows.length)}
+              value={rangeTo}
+              onChange={(e) => setRangeTo(e.target.value)}
+              placeholder={String(activeRows.length || 100)}
+              aria-label="Select range to"
+              className="w-14 rounded-lg border border-black/15 bg-white px-2 py-1 text-center font-mono text-[11px]"
+            />
+            <button
+              type="button"
+              onClick={applyRangeSelection}
+              className="rounded-full bg-[#485735] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#292f21]"
+            >
+              Apply
+            </button>
+          </div>
+          <span className="text-[11px] font-medium text-[#292f21]">
+            {selectedIds.length > 0
+              ? `${selectedIds.length} ID(s) selected for PDF export`
+              : "Tick individual IDs or select a range to export PDF"}
+          </span>
+        </div>
+
+        {/* Continuous Collection Table with Previous Payment & Upcoming Payment Columns */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-xs">
-            <thead className="border-b border-black/10 text-[10.5px] uppercase tracking-[0.08em] text-[#585c58]">
+          <table className="w-full min-w-[980px] text-left text-xs">
+            <thead className="border-b border-black/10 text-[10px] uppercase tracking-[0.08em] text-[#585c58]">
               <tr>
+                <th className="py-2.5 pr-2 w-12">
+                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleSelectAll}
+                      aria-label="Select all students or payers"
+                      className="h-3.5 w-3.5 accent-[#485735]"
+                    />
+                    <span>#</span>
+                  </label>
+                </th>
                 <th className="py-2.5 pr-3">Serial ID</th>
                 <th className="py-2.5 pr-3">Payer &amp; Purpose</th>
-                <th className="py-2.5 pr-3">Schedule</th>
-                <th className="py-2.5 pr-3">Contact (Masked)</th>
-                <th className="py-2.5 pr-3">Outstanding &amp; Carry-Forward (COL-06)</th>
+                <th className="py-2.5 pr-3">Previous Payment</th>
+                <th className="py-2.5 pr-3">Upcoming Payment</th>
+                <th className="py-2.5 pr-3">Current Due</th>
                 <th className="py-2.5 pr-3">Status</th>
-                <th className="py-2.5">Actions (COL-03 Yes / No)</th>
+                <th className="py-2.5">Actions (Yes / No)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.06]">
               {activeRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-[#585c58]">
+                  <td colSpan={8} className="py-6 text-center text-[#585c58]">
                     Add someone who needs to pay you. Use the form above to track custom payers, amounts, and schedules.
                   </td>
                 </tr>
               ) : (
-                activeRows.map((row) => {
+                activeRows.map((row, idx) => {
                   const li = row.latestInstallment;
+                  const prev = row.previousInstallment;
                   const isPaid = li?.status === "PAID";
+                  const isChecked = selectedIds.includes(row.id);
+                  const openingOverdue = BigInt(li?.opening_outstanding_paise ?? "0");
+                  const windowLabel = getWindowLabel(li?.due_date, row.frequency);
+                  const prevPaidDate = prev?.payments?.[0]?.paymentDate ?? null;
+                  const latestPaidDate = li?.payments?.[0]?.paymentDate ?? null;
+
                   return (
-                    <tr key={row.id} className="hover:bg-[#f7f7f5]/80">
-                      <td className="whitespace-nowrap py-3 pr-3 font-mono font-semibold text-[#485735]">{row.receivable_code}</td>
+                    <tr
+                      key={row.id}
+                      className={isChecked ? "bg-[#f2f8ec]" : "hover:bg-[#f7f7f5]/80"}
+                    >
+                      <td className="py-3 pr-2 font-mono text-[11px] text-[#585c58]">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleRowSelection(row.id)}
+                            aria-label={`Select ${row.receivable_code} ${row.payer_name}`}
+                            className="h-3.5 w-3.5 accent-[#485735]"
+                          />
+                          <span>{idx + 1}</span>
+                        </label>
+                      </td>
+                      <td className="whitespace-nowrap py-3 pr-3 font-mono font-semibold text-[#485735]">
+                        <div>{row.receivable_code}</div>
+                        <div className="font-sans text-[10px] font-normal text-[#686c68]">
+                          {row.frequency ?? "MONTHLY"}
+                        </div>
+                      </td>
                       <td className="py-3 pr-3">
                         <div className="font-medium text-[#1e1e1c]">{row.payer_name}</div>
                         <div className="text-[11px] text-[#585c58]">{row.payment_purpose}</div>
+                        <div className="mt-0.5 text-[10px] text-[#686c68]">
+                          {row.is_minor_or_student ? (
+                            <span className="inline-flex items-center gap-1 text-[#2f5d24]">
+                              <ShieldAlert className="h-3 w-3" /> Guardian {row.phoneMasked}
+                            </span>
+                          ) : (
+                            <span>{row.phoneMasked}</span>
+                          )}
+                        </div>
                       </td>
-                      <td className="py-3 pr-3 text-[#585c58]">
-                        <div>{row.frequency ?? "MONTHLY"}</div>
-                        <div className="text-[10.5px]">Due {li?.due_date ?? row.next_due_date ?? "-"}</div>
-                      </td>
-                      <td className="py-3 pr-3 text-[11px] text-[#585c58]">
-                        {row.is_minor_or_student ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#f4fdf6] px-2 py-0.5 text-[10.5px] text-[#2f5d24]">
-                            <ShieldAlert className="h-3 w-3" /> Guardian {row.phoneMasked}
-                          </span>
+
+                      {/* Previous Payment Column: Tick + Base Amount (Paid) vs Cross + Overdue (Unpaid) */}
+                      <td className="py-3 pr-3">
+                        {prev ? (
+                          prev.status === "PAID" ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3e0] px-2 py-0.5 text-[10.5px] font-semibold text-[#295d22]">
+                                <Check className="h-3 w-3" /> Done
+                              </span>
+                              <div className="font-mono text-[11px] font-semibold text-[#1e1e1c]">
+                                {formatInrPaise(prev.scheduled_amount_paise)}
+                              </div>
+                              <div className="text-[10px] text-[#686c68]">
+                                {prevPaidDate ? `Paid ${prevPaidDate}` : prev.due_date}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#fdecec] px-2 py-0.5 text-[10.5px] font-semibold text-[#8b2828]">
+                                <X className="h-3 w-3" /> Unpaid
+                              </span>
+                              <div className="font-mono text-[11px] font-semibold text-[#8b2828]">
+                                {formatInrPaise(prev.outstanding_amount_paise)}
+                              </div>
+                              <div className="text-[10px] text-[#7a3e28]">
+                                {prev.due_date} · Added to next
+                              </div>
+                            </div>
+                          )
+                        ) : isPaid && li ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3e0] px-2 py-0.5 text-[10.5px] font-semibold text-[#295d22]">
+                              <Check className="h-3 w-3" /> Done
+                            </span>
+                            <div className="font-mono text-[11px] font-semibold text-[#1e1e1c]">
+                              {formatInrPaise(li.scheduled_amount_paise)}
+                            </div>
+                            <div className="text-[10px] text-[#686c68]">
+                              {latestPaidDate ? `Paid ${latestPaidDate}` : li.due_date}
+                            </div>
+                          </div>
                         ) : (
-                          <span>{row.phoneMasked}</span>
+                          <span className="text-[10.5px] text-[#686c68]">First cycle</span>
                         )}
                       </td>
+
+                      {/* Upcoming Payment Column */}
+                      <td className="py-3 pr-3">
+                        {!row.isRecurring && isPaid ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#e6f3e0] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#295d22]">
+                            <Check className="h-3 w-3" /> Cleared (One-Time)
+                          </span>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <div className="inline-flex items-center gap-1 font-medium text-[#1e1e1c]">
+                              <CalendarClock className="h-3 w-3 text-[#485735]" />
+                              <span>{li?.due_date ?? row.upcomingDueDate ?? "-"}</span>
+                            </div>
+                            {windowLabel && (
+                              <div className="text-[10px] font-medium text-[#485735]">{windowLabel}</div>
+                            )}
+                            {row.isRecurring && row.upcomingNextCycleDate && (
+                              <div className="text-[10px] text-[#686c68]">
+                                After this: {row.upcomingNextCycleDate} ({formatInrPaise(row.upcomingBaseAmountPaise ?? "0")})
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Current Due (Base + any Overdue Carry-Forward) */}
                       <td className="py-3 pr-3">
                         <div className="font-mono text-sm font-semibold text-[#1e1e1c]">
                           {formatInrPaise(li?.outstanding_amount_paise ?? "0")}
                         </div>
-                        {!isPaid && row.carryForwardNextPaise && (
-                          <div className="text-[10.5px] text-[#7a3e28]">
-                            Unpaid → {formatInrPaise(row.carryForwardNextPaise)} next period
+                        {openingOverdue > 0n && !isPaid && (
+                          <div className="text-[10px] font-medium text-[#8b2828]">
+                            Base {formatInrPaise(li?.scheduled_amount_paise ?? "0")} + Overdue {formatInrPaise(openingOverdue.toString())}
+                          </div>
+                        )}
+                        {!isPaid && openingOverdue === 0n && row.isRecurring && (
+                          <div className="text-[10px] text-[#686c68]">
+                            Regular fee (no overdue)
                           </div>
                         )}
                       </td>
+
                       <td className="py-3 pr-3">
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${
@@ -707,12 +989,15 @@ export default function ReceivablesPage() {
                               ? "bg-[#e6f3e0] text-[#292f21]"
                               : li?.status === "OVERDUE"
                                 ? "bg-[#fdecec] text-[#8b2828]"
-                                : "bg-[#f7f7f5] text-[#585c58]"
+                                : li?.status === "PARTIALLY_PAID"
+                                  ? "bg-[#ededd2] text-[#292f21]"
+                                  : "bg-[#f0f4ee] text-[#2f5d24]"
                           }`}
                         >
-                          {li?.status ?? "SCHEDULED"}
+                          {isPaid ? "PAID ✓" : li?.status === "DUE" ? "UPCOMING" : li?.status ?? "UPCOMING"}
                         </span>
                       </td>
+
                       <td className="py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {!isPaid && li && (
@@ -756,8 +1041,8 @@ export default function ReceivablesPage() {
                           )}
                           <button
                             type="button"
-                            onClick={() => void handleRemovePayer(row)}
-                            title="Remove person (COL-08)"
+                            onClick={() => void handleRemovePayerById(row.id, row.payer_name, row.receivable_code)}
+                            title="Delete ID (stops future recurring cycles)"
                             aria-label={`Remove ${row.payer_name}`}
                             className="inline-flex items-center gap-1 rounded-full border border-black/10 bg-[#f7f7f5] px-2.5 py-1 text-[10.5px] text-[#585c58] hover:bg-red-50 hover:text-red-700"
                           >
@@ -784,7 +1069,7 @@ export default function ReceivablesPage() {
         </div>
         {reminders.length === 0 ? (
           <p className="text-xs text-[#585c58]">
-            Clicking No (not received) automatically dispatches a pending payment notice and records it here.
+            Clicking No (not received) automatically dispatches a pending payment notice and adds the unpaid amount to the next cycle.
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -805,6 +1090,53 @@ export default function ReceivablesPage() {
           </div>
         )}
       </section>
+
+      {/* One-Time Payment Completed Pop-Up (Save vs Clear) */}
+      <ConfirmModalDialog
+        open={Boolean(oneTimeModal)}
+        title="One-Time Payment Cleared ✓"
+        onClose={() => setOneTimeModal(null)}
+      >
+        {oneTimeModal && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-[#485735]/25 bg-[#f4fdf6] p-3.5 text-[#292f21]">
+              <p className="font-semibold">
+                Payment of {formatInrPaise(oneTimeModal.amountPaise)} from {oneTimeModal.payerName} ({oneTimeModal.receivableCode}) is completely paid and cleared.
+              </p>
+              <p className="mt-1 text-[#585c58]">
+                Because this is a one-time payment, there is no next payment due. Do you want to save this record in your history or clear/delete it?
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const m = oneTimeModal;
+                  setOneTimeModal(null);
+                  void handleRemovePayerById(m.receivableAccountId, m.payerName, m.receivableCode);
+                }}
+                className="rounded-full border border-[#8b2828]/35 bg-white px-4 py-2 font-semibold text-[#8b2828] hover:bg-[#fdecec]"
+              >
+                Clear &amp; Delete Data
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const m = oneTimeModal;
+                  setOneTimeModal(null);
+                  setFeedback({
+                    kind: "ok",
+                    msg: `Saved ${m.payerName} (${m.receivableCode}) as Cleared (✓ Done) in your history for PDF export.`,
+                  });
+                }}
+                className="rounded-full bg-[#292f21] px-5 py-2 font-semibold text-white hover:bg-black"
+              >
+                Save Record
+              </button>
+            </div>
+          </div>
+        )}
+      </ConfirmModalDialog>
 
       {/* Partial Payment Modal */}
       <ConfirmModalDialog
@@ -865,9 +1197,13 @@ export default function ReceivablesPage() {
               {encodeURIComponent(upiPreviewRow.receivable_code)}
             </div>
             <div className="flex justify-end gap-2">
-              <Link href="/app/reports" className="inline-flex items-center gap-1 text-[#485735] underline">
-                View Export Archive <ExternalLink className="h-3 w-3" />
-              </Link>
+              <button
+                type="button"
+                onClick={() => setUpiPreviewRow(null)}
+                className="text-xs font-medium text-[#485735] underline"
+              >
+                Close
+              </button>
             </div>
           </div>
         )}

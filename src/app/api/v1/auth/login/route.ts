@@ -26,16 +26,20 @@ export async function POST(req: NextRequest) {
         customer_code: string;
         password_hash: string | null;
         status: string;
+        legal_name_verified: boolean;
         full_legal_name: string;
         preferred_language: string;
         onboarding_step: number;
         onboarding_completed_at: string | null;
+        latest_kyc_status: string | null;
       }>(
-        `SELECT u.id, u.customer_code, u.password_hash, u.status::TEXT,
+        `SELECT u.id, u.customer_code, u.password_hash, u.status::TEXT, u.legal_name_verified,
                 COALESCE(p.full_legal_name, 'Customer') AS full_legal_name,
                 COALESCE(p.preferred_language, 'en') AS preferred_language,
                 COALESCE(p.onboarding_step, 1) AS onboarding_step,
-                p.onboarding_completed_at::TEXT
+                p.onboarding_completed_at::TEXT,
+                (SELECT iv.status::TEXT FROM identity_verifications iv
+                 WHERE iv.user_id = u.id ORDER BY iv.created_at DESC LIMIT 1) AS latest_kyc_status
          FROM users u
          LEFT JOIN user_profiles p ON p.user_id = u.id
          WHERE (LOWER(u.email::TEXT) = LOWER($1) OR u.phone_e164 = $1 OR u.phone_e164 = $2 OR UPPER(u.customer_code) = UPPER($1))
@@ -70,6 +74,8 @@ export async function POST(req: NextRequest) {
       preferredLanguage: user.preferred_language,
       onboardingStep: user.onboarding_step,
       onboardingCompleted: Boolean(user.onboarding_completed_at),
+      kycVerified: Boolean(user.legal_name_verified) || user.latest_kyc_status === "VERIFIED",
+      kycStatus: user.latest_kyc_status ?? "NOT_SUBMITTED",
     });
   } catch (err) {
     return handleRouteError(err);

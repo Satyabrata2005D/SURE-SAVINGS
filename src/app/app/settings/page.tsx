@@ -1,7 +1,18 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Camera, CheckCircle2, Globe, Lock, ShieldCheck, Smartphone, UserCheck } from "lucide-react";
+import {
+  BadgeCheck,
+  Camera,
+  CheckCircle2,
+  Clock,
+  FileUp,
+  Globe,
+  Lock,
+  ShieldCheck,
+  Smartphone,
+  UserCheck,
+} from "lucide-react";
 import { useLocale } from "@/components/providers/LocaleProvider";
 import { LOCALE_LABELS, type SupportedLocale } from "@/i18n/messages";
 
@@ -42,7 +53,38 @@ interface ProfileState {
   state: string | null;
   pin_code: string | null;
   preferred_language: SupportedLocale;
-  latestKyc: { status: string; document_type?: string; masked_identifier?: string };
+  kycVerified?: boolean;
+  kycHistory?: Array<{
+    id: string;
+    provider_case_reference: string;
+    document_type: string;
+    status: string;
+    masked_identifier: string | null;
+    verification_method: string;
+    has_uploaded_document?: boolean;
+    uploaded_doc_name?: string | null;
+    uploaded_doc_size?: number | null;
+    document_number_masked?: string | null;
+    has_pan_document?: boolean;
+    pan_number_masked?: string | null;
+    has_identity_document?: boolean;
+    identity_doc_type?: string | null;
+    correction_instructions?: string | null;
+    rejection_reason?: string | null;
+    submitted_at?: string | null;
+    verified_at?: string | null;
+  }>;
+  latestKyc: {
+    status: string;
+    document_type?: string;
+    masked_identifier?: string;
+    document_number_masked?: string | null;
+    has_uploaded_document?: boolean;
+    uploaded_doc_name?: string | null;
+    correction_instructions?: string | null;
+    rejection_reason?: string | null;
+    verified_at?: string | null;
+  };
 }
 
 function compressPhoto(file: File): Promise<string> {
@@ -85,6 +127,17 @@ export default function SettingsAndKycPage() {
   const [stateName, setStateName] = useState("");
   const [pinCode, setPinCode] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string>("");
+
+  // Supporting PAN Card + Identity Card Upload (Admin-Only Protected Review)
+  const [panNumber, setPanNumber] = useState("");
+  const [panFile, setPanFile] = useState<File | null>(null);
+  const [identityDocType, setIdentityDocType] = useState<
+    "AADHAAR" | "VOTER_ID" | "DRIVING_LICENCE" | "PASSPORT" | "OTHER_GOV_ID"
+  >("AADHAAR");
+  const [identityDocNumber, setIdentityDocNumber] = useState("");
+  const [identityFile, setIdentityFile] = useState<File | null>(null);
+  const [uploadConsent, setUploadConsent] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
 
   // Tokenized KYC
   const [docType, setDocType] = useState<
@@ -166,6 +219,65 @@ export default function SettingsAndKycPage() {
       setPhotoPreview(dataUrl);
     } catch {
       setFeedback({ kind: "err", msg: "Unsupported image format." });
+    }
+  }
+
+  async function submitGovIdDocument(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    const cleanedPan = panNumber.trim().toUpperCase().replace(/\s+/g, "");
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanedPan)) {
+      setFeedback({
+        kind: "err",
+        msg: "Enter a valid 10-character PAN number (format: ABCDE1234F — 5 letters, 4 digits, 1 letter).",
+      });
+      return;
+    }
+    if (!panFile) {
+      setFeedback({ kind: "err", msg: "Upload your PAN Card image (JPG/PNG/WebP) or PDF file." });
+      return;
+    }
+    if (!identityFile) {
+      setFeedback({
+        kind: "err",
+        msg: "Upload your supporting Identity Card image (JPG/PNG/WebP) or PDF file.",
+      });
+      return;
+    }
+    if (panFile.size > 5 * 1024 * 1024 || identityFile.size > 5 * 1024 * 1024) {
+      setFeedback({ kind: "err", msg: "Each uploaded document must be 5 MB or smaller." });
+      return;
+    }
+    setUploadBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("panNumber", cleanedPan);
+      fd.set("panFile", panFile);
+      fd.set("identityDocType", identityDocType);
+      fd.set("identityDocNumber", identityDocNumber.trim());
+      fd.set("identityFile", identityFile);
+      fd.set("consentAccepted", String(uploadConsent));
+
+      const res = await fetch("/api/v1/kyc/document", {
+        method: "POST",
+        body: fd,
+      }).then((r) => r.json());
+      if (!res.success) {
+        setFeedback({ kind: "err", msg: res.error?.message || "Document upload failed." });
+        return;
+      }
+      setFeedback({
+        kind: "ok",
+        msg: `PAN Card and ${identityDocType} Identity Card uploaded securely (${res.data.provider_case_reference}). Only the Admin KYC Verification Queue can view them.`,
+      });
+      setPanNumber("");
+      setPanFile(null);
+      setIdentityDocNumber("");
+      setIdentityFile(null);
+      setUploadConsent(false);
+      await loadAll();
+    } finally {
+      setUploadBusy(false);
     }
   }
 
@@ -433,20 +545,221 @@ export default function SettingsAndKycPage() {
           </form>
         </section>
 
-        {/* Tokenized KYC + Setu AA + Active Sessions */}
+        {/* Government Document KYC Upload + Tokenized KYC + Setu AA + Active Sessions */}
         <div className="lg:col-span-6 space-y-5">
+          <section
+            id="kyc-upload"
+            className="rounded-[24px] border border-black/[0.08] bg-white p-5 shadow-sm sm:p-6 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-base font-medium text-[#1e1e1c]">
+                <FileUp className="h-4 w-4 text-[#485735]" />
+                KYC Identity Verification (Gov ID Upload)
+              </h2>
+              {profile?.kycVerified || profile?.latestKyc?.status === "VERIFIED" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#485735]/30 bg-[#e6f6e9] px-3 py-1 text-[11px] font-semibold text-[#1f5c2d]">
+                  <BadgeCheck className="h-3.5 w-3.5 text-[#1f7a38]" aria-hidden="true" />
+                  <span>✓ VERIFIED</span>
+                </span>
+              ) : profile?.latestKyc?.status === "UNDER_REVIEW" || profile?.latestKyc?.status === "SUBMITTED" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>UNDER REVIEW</span>
+                </span>
+              ) : (
+                <span className="rounded-full bg-[#f5efe6] px-3 py-1 text-[11px] font-semibold text-[#7b521a]">
+                  {profile?.latestKyc?.status ?? "NOT_SUBMITTED"}
+                </span>
+              )}
+            </div>
+
+            {profile?.kycVerified || profile?.latestKyc?.status === "VERIFIED" ? (
+              <div className="rounded-2xl border border-[#485735]/25 bg-[#eef9f0] p-4 text-xs text-[#1f4e2a]">
+                <div className="flex items-center gap-2 font-semibold text-sm">
+                  <BadgeCheck className="h-5 w-5 text-[#1f7a38]" aria-hidden="true" />
+                  <span>Your Account Is Authenticated &amp; Verified</span>
+                </div>
+                <p className="mt-1">
+                  Approved by the Admin KYC Verification Queue. A green verified tick mark now appears
+                  beside your name across your portal.
+                </p>
+              </div>
+            ) : (
+              <>
+                {(profile?.latestKyc?.correction_instructions || profile?.latestKyc?.rejection_reason) && (
+                  <div className="rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                    <strong>Admin KYC Note:</strong>{" "}
+                    {profile.latestKyc.correction_instructions || profile.latestKyc.rejection_reason}
+                  </div>
+                )}
+                <p className="text-xs text-[#585c58]">
+                  Upload <strong>both your PAN Card and an Identity Card</strong> (JPG, PNG, WebP, or PDF up to 5 MB each). Both files are <strong>AES-256-GCM encrypted</strong> and viewable <strong>exclusively by authorized reviewers</strong> in the Admin KYC Verification Queue.
+                </p>
+                <form onSubmit={submitGovIdDocument} className="space-y-3.5 text-xs">
+                  {/* Card 1: PAN Card */}
+                  <div className="rounded-2xl border border-[#485735]/20 bg-[#f8faf6] p-3.5 space-y-2.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#485735]">
+                      1. PAN Card (Required)
+                    </p>
+                    <div>
+                      <label htmlFor="gov-pan-number" className="block font-medium">
+                        PAN Number (Masked Automatically)
+                      </label>
+                      <input
+                        id="gov-pan-number"
+                        required
+                        maxLength={10}
+                        value={panNumber}
+                        onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                        placeholder="ABCDE1234F"
+                        className="mt-1 w-full rounded-xl border border-black/15 bg-white px-3 py-2 font-mono uppercase"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="gov-pan-file" className="block font-medium">
+                        Upload PAN Card (JPG, PNG, WebP, PDF · Max 5 MB)
+                      </label>
+                      <input
+                        id="gov-pan-file"
+                        type="file"
+                        required
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        onChange={(e) => setPanFile(e.target.files?.[0] ?? null)}
+                        className="mt-1 block w-full rounded-xl border border-dashed border-[#485735]/35 bg-white p-2 text-[11px] file:mr-3 file:rounded-full file:border-0 file:bg-[#292f21] file:px-3.5 file:py-1 file:text-[11px] file:font-medium file:text-white"
+                      />
+                      {panFile && (
+                        <p className="mt-1 text-[11px] text-[#485735]">
+                          PAN selected: <strong>{panFile.name}</strong> ({Math.max(1, Math.round(panFile.size / 1024))} KB)
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 2: Identity Card */}
+                  <div className="rounded-2xl border border-[#485735]/20 bg-[#f8faf6] p-3.5 space-y-2.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#485735]">
+                      2. Identity Card (Required)
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="gov-doc-type" className="block font-medium">
+                          Identity Card Type
+                        </label>
+                        <select
+                          id="gov-doc-type"
+                          value={identityDocType}
+                          onChange={(e) => setIdentityDocType(e.target.value as typeof identityDocType)}
+                          className="mt-1 w-full rounded-xl border border-black/15 bg-white px-3 py-2"
+                        >
+                          <option value="AADHAAR">Aadhaar Card</option>
+                          <option value="VOTER_ID">Voter ID (EPIC)</option>
+                          <option value="DRIVING_LICENCE">Driving Licence</option>
+                          <option value="PASSPORT">Passport</option>
+                          <option value="OTHER_GOV_ID">Other Government ID</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="gov-doc-number" className="block font-medium">
+                          Identity Card Number (Masked)
+                        </label>
+                        <input
+                          id="gov-doc-number"
+                          required
+                          minLength={4}
+                          maxLength={32}
+                          value={identityDocNumber}
+                          onChange={(e) => setIdentityDocNumber(e.target.value)}
+                          placeholder="e.g. last 4+ digits or full ID"
+                          className="mt-1 w-full rounded-xl border border-black/15 bg-white px-3 py-2 font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="gov-doc-file" className="block font-medium">
+                        Upload Identity Card (JPG, PNG, WebP, PDF · Max 5 MB)
+                      </label>
+                      <input
+                        id="gov-doc-file"
+                        type="file"
+                        required
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        onChange={(e) => setIdentityFile(e.target.files?.[0] ?? null)}
+                        className="mt-1 block w-full rounded-xl border border-dashed border-[#485735]/35 bg-white p-2 text-[11px] file:mr-3 file:rounded-full file:border-0 file:bg-[#292f21] file:px-3.5 file:py-1 file:text-[11px] file:font-medium file:text-white"
+                      />
+                      {identityFile && (
+                        <p className="mt-1 text-[11px] text-[#485735]">
+                          ID selected: <strong>{identityFile.name}</strong> ({Math.max(1, Math.round(identityFile.size / 1024))} KB)
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2 rounded-xl bg-[#f7f9f5] p-2.5 text-[11px] text-[#292f21]">
+                    <input
+                      type="checkbox"
+                      checked={uploadConsent}
+                      onChange={(e) => setUploadConsent(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      I confirm both my PAN Card and Identity Card belong to me and consent to
+                      encrypted review exclusively by the Admin KYC Verification Queue.
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={uploadBusy}
+                    className="w-full rounded-full bg-[#292f21] py-2.5 text-xs font-semibold text-white hover:bg-black disabled:opacity-60"
+                  >
+                    {uploadBusy ? "Encrypting & Uploading Both Cards…" : "Upload PAN Card & Identity Card for Admin Review"}
+                  </button>
+                </form>
+              </>
+            )}
+
+            {(profile?.kycHistory?.length ?? 0) > 0 && (
+              <div className="border-t border-black/10 pt-3 space-y-1.5 text-[11px]">
+                <p className="font-semibold text-[#1e1e1c]">Recent Submissions</p>
+                {profile?.kycHistory?.slice(0, 3).map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f7f7f5] px-3 py-2"
+                  >
+                    <span>
+                      <strong>{item.document_type === "PAN_AND_ID" ? "PAN + Identity Card" : item.document_type}</strong>{" "}
+                      ({item.document_number_masked || item.masked_identifier})
+                      {item.has_pan_document && item.has_identity_document
+                        ? " · Both Encrypted Docs Attached"
+                        : item.has_uploaded_document
+                          ? " · Encrypted Doc Attached"
+                          : ""}
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        item.status === "VERIFIED"
+                          ? "text-[#1f7a38]"
+                          : item.status === "UNDER_REVIEW" || item.status === "SUBMITTED"
+                            ? "text-amber-700"
+                            : "text-red-700"
+                      }`}
+                    >
+                      {item.status === "VERIFIED" ? "✓ VERIFIED" : item.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
           <section className="rounded-[24px] border border-black/[0.08] bg-white p-5 shadow-sm sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-base font-medium text-[#1e1e1c]">
+              <h2 className="flex items-center gap-2 text-sm font-medium text-[#1e1e1c]">
                 <ShieldCheck className="h-4 w-4 text-[#485735]" />
-                Tokenized KYC Verification (REG-03 &amp; UIDAI Q-06)
+                Alternative: Tokenized KYC Reference (REG-03 &amp; UIDAI Q-06)
               </h2>
-              <span className="rounded-full bg-[#f4fdf6] px-2.5 py-0.5 text-[11px] font-medium text-[#485735]">
-                {profile?.latestKyc?.status ?? "NOT_SUBMITTED"}
-              </span>
             </div>
             <p className="text-xs text-[#585c58]">
-              Raw 12-digit Aadhaar numbers and photocopy images are blocked per UIDAI policy (Q-06). Submit masked references or DigiLocker / Offline XML tokens.
+              Prefer a provider token instead of uploading a file? Raw 12-digit Aadhaar numbers are blocked in the text reference field per UIDAI policy (Q-06).
             </p>
             <form onSubmit={submitKycToken} className="space-y-3 text-xs">
               <div>

@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   FolderTree,
   HeartPulse,
-  Lock,
   Plus,
   ReceiptText,
   Save,
@@ -18,7 +17,6 @@ import {
   Trash2,
   UserCheck,
   Users,
-  Wallet,
 } from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
 import { useLocale } from "@/components/providers/LocaleProvider";
@@ -27,15 +25,12 @@ import type { SupportedLocale } from "@/i18n/messages";
 const STEP_META = [
   { num: 1, title: "Personal Profile", icon: UserCheck },
   { num: 2, title: "Identity Verification", icon: ShieldCheck },
-  { num: 3, title: "Income Sources", icon: Wallet },
-  { num: 4, title: "Expenses", icon: ReceiptText },
-  { num: 5, title: "Protected Cash Floor", icon: Lock },
-  { num: 6, title: "Savings Goals", icon: Target },
-  { num: 7, title: "Categories & Tree", icon: FolderTree },
-  { num: 8, title: "Family & Participants", icon: Users },
-  { num: 9, title: "Emergency Fund", icon: HeartPulse },
-  { num: 10, title: "Money to Receive", icon: ReceiptText },
-  { num: 11, title: "Review & Activate", icon: Sparkles },
+  { num: 3, title: "Savings Goals", icon: Target },
+  { num: 4, title: "Categories & Tree", icon: FolderTree },
+  { num: 5, title: "Family & Participants", icon: Users },
+  { num: 6, title: "Emergency Fund", icon: HeartPulse },
+  { num: 7, title: "Money to Receive", icon: ReceiptText },
+  { num: 8, title: "Review & Activate", icon: Sparkles },
 ] as const;
 
 const PROFESSION_CATEGORIES = [
@@ -163,29 +158,7 @@ export default function ProgressiveOnboardingPage() {
   >("PAN");
   const [kycRef, setKycRef] = useState("");
 
-  // Step 3: Income source form (blank user-driven defaults)
-  const [hasIncome, setHasIncome] = useState<boolean | null>(null);
-  const [srcName, setSrcName] = useState("");
-  const [srcFreq, setSrcFreq] = useState<"DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "YEARLY" | "IRREGULAR">("DAILY");
-  const [srcVariable, setSrcVariable] = useState(true);
-  const [srcAmount, setSrcAmount] = useState("");
-  const [srcStartDate, setSrcStartDate] = useState(todayIso);
-  const [srcNotes, setSrcNotes] = useState("");
-
-  // Step 4: Expense form (blank user-driven)
-  const [expName, setExpName] = useState("");
-  const [expAmount, setExpAmount] = useState("");
-  const [expFreq, setExpFreq] = useState<"DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "YEARLY" | "IRREGULAR">("MONTHLY");
-  const [expDate, setExpDate] = useState(todayIso);
-  const [expRecurring, setExpRecurring] = useState(true);
-  const [expDesc, setExpDesc] = useState("");
-
-  // Step 5: Cash Floor (blank until customer enters)
-  const [cashFloorRupees, setCashFloorRupees] = useState("");
-  const [obligationsRupees, setObligationsRupees] = useState("");
-  const [periodDays, setPeriodDays] = useState("30");
-
-  // Step 6: Savings Goal (blank until customer enters)
+  // Step 3: Savings Goal (blank until customer enters)
   const [goalName, setGoalName] = useState("");
   const [goalDesc, setGoalDesc] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
@@ -236,22 +209,13 @@ export default function ProgressiveOnboardingPage() {
       if (!json.success) return;
       const d: OnboardingData = json.data;
       setData(d);
-      setStep((prev) => (prev === 1 && d.currentStep > 1 && d.currentStep <= 11 ? d.currentStep : prev));
+      setStep((prev) => (prev === 1 && d.currentStep > 1 ? Math.min(8, d.currentStep) : prev));
       setProfGroup(d.profile.profession_group_label || "");
       setOccupation(d.profile.occupation_label || "");
       setLang((d.profile.preferred_language as SupportedLocale) || "en");
       setCity(d.profile.city || "");
       setStateName(d.profile.state || "");
       setPinCode(d.profile.pin_code || "");
-      setHasIncome(d.hasCurrentIncome);
-
-      if (d.affordabilityProfile) {
-        const floorVal = BigInt(d.affordabilityProfile.protected_cash_floor_paise);
-        const obligVal = BigInt(d.affordabilityProfile.committed_obligations_paise);
-        if (floorVal > 0n) setCashFloorRupees(String(floorVal / 100n));
-        if (obligVal > 0n) setObligationsRupees(String(obligVal / 100n));
-        setPeriodDays(String(d.affordabilityProfile.period_days || 30));
-      }
 
       if (d.goals[0]) {
         setActiveGoalId((prev) => prev || d.goals[0].id);
@@ -272,13 +236,12 @@ export default function ProgressiveOnboardingPage() {
     void loadOnboarding();
   }, [loadOnboarding]);
 
-  async function persistStep(nextStep: number, draftPatch?: Record<string, unknown>, incomeChoice?: boolean | null) {
+  async function persistStep(nextStep: number, draftPatch?: Record<string, unknown>) {
     await fetch("/api/v1/onboarding", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         onboardingStep: nextStep,
-        hasCurrentIncome: incomeChoice !== undefined ? incomeChoice : hasIncome,
         draft: draftPatch,
       }),
     }).catch(() => undefined);
@@ -346,138 +309,6 @@ export default function ProgressiveOnboardingPage() {
       setKycRef("");
       setMsg({ kind: "ok", text: `Tokenized KYC submitted (${res.data.masked_identifier}).` });
       await persistStep(3);
-      await loadOnboarding();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleAddIncomeSource(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const expectedPaise = srcAmount.trim() ? parseDecimalRupeesToPaise(srcAmount).toString() : "0";
-      const srcRes = await fetch("/api/v1/income", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "SOURCE",
-          sourceName: srcName,
-          incomeFrequency: srcFreq,
-          expectedAmountPaise: expectedPaise,
-          isVariable: srcVariable,
-          startedOn: srcStartDate || undefined,
-          notes: srcNotes || undefined,
-        }),
-      }).then((r) => r.json());
-
-      if (!srcRes.success) {
-        setMsg({ kind: "err", text: srcRes.error?.message || "Could not add income source." });
-        return;
-      }
-
-      if (BigInt(expectedPaise) > 0n) {
-        await fetch("/api/v1/income", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: "ENTRY",
-            incomeSourceId: srcRes.data.id,
-            amountPaise: expectedPaise,
-            earningDate: srcStartDate || todayIso,
-            notes: `Initial earning for ${srcName}`,
-          }),
-        });
-      }
-
-      setHasIncome(true);
-      await persistStep(3, undefined, true);
-      setSrcName("");
-      setSrcAmount("");
-      setSrcNotes("");
-      setMsg({ kind: "ok", text: `Added income source "${srcRes.data.source_name}".` });
-      await loadOnboarding();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleArchiveSource(sourceId: string) {
-    await fetch("/api/v1/income", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "ARCHIVE_SOURCE", sourceId }),
-    });
-    await loadOnboarding();
-  }
-
-  async function handleAddExpense(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const amountPaise = parseDecimalRupeesToPaise(expAmount).toString();
-      const res = await fetch("/api/v1/income", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "EXPENSE",
-          expenseLabel: expName,
-          amountPaise,
-          expenseFrequency: expFreq,
-          paymentDate: expDate || undefined,
-          periodStart: expDate || todayIso,
-          periodEnd: expDate || todayIso,
-          recurring: expRecurring,
-          description: expDesc || undefined,
-        }),
-      }).then((r) => r.json());
-      if (!res.success) {
-        setMsg({ kind: "err", text: res.error?.message || "Could not add expense." });
-        return;
-      }
-      setExpName("");
-      setExpAmount("");
-      setExpDesc("");
-      setMsg({ kind: "ok", text: `Added expense "${res.data.expense_label}".` });
-      await loadOnboarding();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleArchiveExpense(expenseId: string) {
-    await fetch("/api/v1/income", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "ARCHIVE_EXPENSE", expenseId }),
-    });
-    await loadOnboarding();
-  }
-
-  async function handleSaveCashFloor(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      const floorPaise = cashFloorRupees.trim() ? parseDecimalRupeesToPaise(cashFloorRupees).toString() : "0";
-      const obligPaise = obligationsRupees.trim() ? parseDecimalRupeesToPaise(obligationsRupees).toString() : "0";
-      const res = await fetch("/api/v1/income", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "AFFORDABILITY_PROFILE",
-          protectedCashFloorPaise: floorPaise,
-          committedObligationsPaise: obligPaise,
-          periodDays: Math.max(1, Math.min(365, Number(periodDays) || 30)),
-        }),
-      }).then((r) => r.json());
-      if (!res.success) {
-        setMsg({ kind: "err", text: res.error?.message || "Failed to update cash floor." });
-        return;
-      }
-      setMsg({ kind: "ok", text: "Saved protected cash floor to your affordability engine." });
       await loadOnboarding();
     } finally {
       setBusy(false);
@@ -703,7 +534,7 @@ export default function ProgressiveOnboardingPage() {
       const res = await fetch("/api/v1/onboarding", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "ACTIVATE", hasCurrentIncome: hasIncome ?? undefined }),
+        body: JSON.stringify({ action: "ACTIVATE" }),
       }).then((r) => r.json());
       if (res.success) {
         router.push("/app/dashboard");
@@ -720,7 +551,7 @@ export default function ProgressiveOnboardingPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#485735]">
-            GUIDED CUSTOMER SETUP · STEP {step} OF 11
+            GUIDED CUSTOMER SETUP · STEP {step} OF 8
           </p>
           <h1 className="mt-1 text-2xl font-normal tracking-[-0.02em] text-[#181b16] sm:text-3xl">
             Build Your Personalized SURE SAVINGS Workspace
@@ -886,8 +717,17 @@ export default function ProgressiveOnboardingPage() {
                 <div>
                   <h2 className="text-lg font-medium text-[#1e1e1c]">Step 2 — Identity Verification (Optional for Planning)</h2>
                   <p className="text-xs text-[#585c58]">
-                    Approved tokenized KYC workflow only. Raw Aadhaar photocopies and raw 12-digit Aadhaar numbers are rejected. Basic savings planning works without blocking you if you skip or verify later.
+                    Upload a supporting government ID proof for Admin KYC verification (visible only inside the protected Admin KYC Verification Queue), or submit a tokenized reference below. Basic savings planning works while review is pending.
                   </p>
+                  <div className="mt-2">
+                    <a
+                      href="/app/settings#kyc-upload"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#485735]/30 bg-[#f4fdf6] px-3.5 py-1.5 text-xs font-semibold text-[#292f21] hover:bg-[#e6f3e0]"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#485735]" />
+                      Upload Supporting Gov ID in Settings &amp; KYC →
+                    </a>
+                  </div>
                 </div>
 
                 {data.kyc.length > 0 && (
@@ -945,7 +785,7 @@ export default function ProgressiveOnboardingPage() {
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
                   <button type="button" onClick={() => void goToStep(3)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
-                    <span>Continue to Income</span>
+                    <span>Next: Create Savings Goal</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -956,359 +796,7 @@ export default function ProgressiveOnboardingPage() {
             {step === 3 && data && (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 3 — Income Configuration</h2>
-                  <p className="text-xs text-[#585c58]">
-                    Examples for inspiration only (not created automatically): daily delivery shifts, weekly payouts, monthly salary, clinic fees, or business receipts.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-black/10 bg-[#f7f7f5] p-3.5 text-xs">
-                  <span className="font-medium text-[#1e1e1c]">Do you currently earn income?</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHasIncome(true);
-                      void persistStep(3, undefined, true);
-                    }}
-                    className={`rounded-full px-4 py-1.5 font-medium ${hasIncome === true ? "bg-[#292f21] text-white" : "bg-white border border-black/15"}`}
-                  >
-                    Yes, I have income sources
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHasIncome(false);
-                      void persistStep(3, undefined, false);
-                    }}
-                    className={`rounded-full px-4 py-1.5 font-medium ${hasIncome === false ? "bg-[#292f21] text-white" : "bg-white border border-black/15"}`}
-                  >
-                    No current income yet (₹0)
-                  </button>
-                </div>
-
-                {hasIncome !== false && (
-                  <form onSubmit={handleAddIncomeSource} className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-                    <div>
-                      <label htmlFor="ob-src-name" className="block font-medium">
-                        Source Name *
-                      </label>
-                      <input
-                        id="ob-src-name"
-                        required
-                        value={srcName}
-                        onChange={(e) => setSrcName(e.target.value)}
-                        placeholder="e.g. Delivery shifts or Salary"
-                        className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="ob-src-freq" className="block font-medium">
-                        Payment Frequency
-                      </label>
-                      <select
-                        id="ob-src-freq"
-                        value={srcFreq}
-                        onChange={(e) => setSrcFreq(e.target.value as typeof srcFreq)}
-                        className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                      >
-                        <option value="DAILY">Daily</option>
-                        <option value="WEEKLY">Weekly</option>
-                        <option value="MONTHLY">Monthly</option>
-                        <option value="QUARTERLY">Quarterly</option>
-                        <option value="YEARLY">Yearly</option>
-                        <option value="IRREGULAR">Irregular / Variable</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="ob-src-amt" className="block font-medium">
-                        Expected Period Income (₹)
-                      </label>
-                      <input
-                        id="ob-src-amt"
-                        type="number"
-                        min="0"
-                        value={srcAmount}
-                        onChange={(e) => setSrcAmount(e.target.value)}
-                        placeholder="Enter amount (₹)"
-                        className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="ob-src-start" className="block font-medium">
-                        Started On
-                      </label>
-                      <input
-                        id="ob-src-start"
-                        type="date"
-                        value={srcStartDate}
-                        onChange={(e) => setSrcStartDate(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="ob-src-notes" className="block font-medium">
-                        Incentives / Notes
-                      </label>
-                      <input
-                        id="ob-src-notes"
-                        value={srcNotes}
-                        onChange={(e) => setSrcNotes(e.target.value)}
-                        placeholder="Optional weekend bonus notes"
-                        className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                      />
-                    </div>
-                    <div className="flex items-end justify-between gap-2">
-                      <label className="flex items-center gap-1.5">
-                        <input type="checkbox" checked={srcVariable} onChange={(e) => setSrcVariable(e.target.checked)} />
-                        <span>Variable</span>
-                      </label>
-                      <button type="submit" disabled={busy} className="inline-flex items-center gap-1 rounded-full bg-[#485735] px-4 py-2 font-semibold text-white">
-                        <Plus className="h-3.5 w-3.5" /> Add Income Source
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {data.incomeSources.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-black/15 p-4 text-center text-xs text-[#585c58]">
-                    You haven&apos;t added any income sources yet.
-                  </p>
-                ) : (
-                  <div className="space-y-2 text-xs">
-                    {data.incomeSources.map((s) => (
-                      <div key={s.id} className="flex items-center justify-between rounded-xl border border-black/10 bg-[#f7f7f5] px-4 py-2.5">
-                        <div>
-                          <strong className="text-[#1e1e1c]">{s.source_name}</strong> · {s.income_frequency} ({s.is_variable ? "Variable" : "Fixed"})
-                          {s.expected_amount_paise && ` · ${formatInrPaise(s.expected_amount_paise)}`}
-                        </div>
-                        <button type="button" onClick={() => void handleArchiveSource(s.id)} className="text-[#8b2828] hover:underline">
-                          Archive
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(2)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
-                    <ArrowLeft className="h-3.5 w-3.5" /> Back
-                  </button>
-                  <button type="button" onClick={() => void goToStep(4)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
-                    <span>Next: Expenses</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 4 */}
-            {step === 4 && data && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 4 — User-Defined Expenses</h2>
-                  <p className="text-xs text-[#585c58]">Add unlimited custom expense labels with amount, frequency, date, recurring status, and notes.</p>
-                </div>
-
-                <form onSubmit={handleAddExpense} className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-                  <div>
-                    <label htmlFor="ob-exp-name" className="block font-medium">
-                      Expense Label *
-                    </label>
-                    <input
-                      id="ob-exp-name"
-                      required
-                      value={expName}
-                      onChange={(e) => setExpName(e.target.value)}
-                      placeholder="Enter your expense name"
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ob-exp-amt" className="block font-medium">
-                      Amount (₹) *
-                    </label>
-                    <input
-                      id="ob-exp-amt"
-                      type="number"
-                      min="0"
-                      required
-                      value={expAmount}
-                      onChange={(e) => setExpAmount(e.target.value)}
-                      placeholder="0"
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ob-exp-freq" className="block font-medium">
-                      Frequency
-                    </label>
-                    <select
-                      id="ob-exp-freq"
-                      value={expFreq}
-                      onChange={(e) => setExpFreq(e.target.value as typeof expFreq)}
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                    >
-                      <option value="DAILY">Daily</option>
-                      <option value="WEEKLY">Weekly</option>
-                      <option value="MONTHLY">Monthly</option>
-                      <option value="QUARTERLY">Quarterly</option>
-                      <option value="YEARLY">Yearly</option>
-                      <option value="IRREGULAR">One-time / Irregular</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="ob-exp-dt" className="block font-medium">
-                      Payment Date
-                    </label>
-                    <input
-                      id="ob-exp-dt"
-                      type="date"
-                      value={expDate}
-                      onChange={(e) => setExpDate(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ob-exp-desc" className="block font-medium">
-                      Description (Optional)
-                    </label>
-                    <input
-                      id="ob-exp-desc"
-                      value={expDesc}
-                      onChange={(e) => setExpDesc(e.target.value)}
-                      placeholder="Notes"
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2"
-                    />
-                  </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <label className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={expRecurring} onChange={(e) => setExpRecurring(e.target.checked)} />
-                      <span>Recurring</span>
-                    </label>
-                    <button type="submit" disabled={busy} className="inline-flex items-center gap-1 rounded-full bg-[#485735] px-4 py-2 font-semibold text-white">
-                      <Plus className="h-3.5 w-3.5" /> Add Expense
-                    </button>
-                  </div>
-                </form>
-
-                {data.expenses.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-black/15 p-4 text-center text-xs text-[#585c58]">
-                    No expenses added yet. Add essential living or loan costs so your 70% surplus ceiling stays safe.
-                  </p>
-                ) : (
-                  <div className="space-y-2 text-xs">
-                    {data.expenses.map((ex) => (
-                      <div key={ex.id} className="flex items-center justify-between rounded-xl border border-black/10 bg-[#f7f7f5] px-4 py-2.5">
-                        <div>
-                          <strong className="text-[#1e1e1c]">{ex.expense_label}</strong> · {formatInrPaise(ex.amount_paise)} ({ex.expense_frequency})
-                        </div>
-                        <button type="button" onClick={() => void handleArchiveExpense(ex.id)} className="text-[#8b2828] hover:underline">
-                          Archive
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(3)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
-                    <ArrowLeft className="h-3.5 w-3.5" /> Back
-                  </button>
-                  <button type="button" onClick={() => void goToStep(5)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
-                    <span>Next: Protected Cash Floor</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 5 */}
-            {step === 5 && data && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 5 — Protected Cash Floor</h2>
-                  <p className="text-xs text-[#585c58]">
-                    Enter how much pocket cash must remain untouched before calculating your 70% affordable daily savings ceiling. Never assumed by default.
-                  </p>
-                </div>
-                <form onSubmit={handleSaveCashFloor} className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-                  <div>
-                    <label htmlFor="ob-floor" className="block font-medium">
-                      Protected Cash Floor (₹) *
-                    </label>
-                    <input
-                      id="ob-floor"
-                      type="number"
-                      min="0"
-                      required
-                      value={cashFloorRupees}
-                      onChange={(e) => setCashFloorRupees(e.target.value)}
-                      placeholder="Enter amount (₹)"
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ob-oblig" className="block font-medium">
-                      Fixed Committed Obligations (₹)
-                    </label>
-                    <input
-                      id="ob-oblig"
-                      type="number"
-                      min="0"
-                      value={obligationsRupees}
-                      onChange={(e) => setObligationsRupees(e.target.value)}
-                      placeholder="0"
-                      className="mt-1 w-full rounded-xl border border-black/15 px-3 py-2 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="ob-days" className="block font-medium">
-                      Planning Period (Days)
-                    </label>
-                    <div className="mt-1 flex gap-2">
-                      <input
-                        id="ob-days"
-                        type="number"
-                        min="1"
-                        max="365"
-                        value={periodDays}
-                        onChange={(e) => setPeriodDays(e.target.value)}
-                        className="w-24 rounded-xl border border-black/15 px-3 py-2 font-mono"
-                      />
-                      <button type="submit" disabled={busy} className="flex-1 rounded-xl bg-[#485735] font-semibold text-white">
-                        Save Floor
-                      </button>
-                    </div>
-                  </div>
-                </form>
-
-                <div className="rounded-2xl border border-[#485735]/20 bg-[#f4fdf6] p-4 text-xs">
-                  <p className="font-semibold text-[#1e1e1c]">Live Impact from Your Inputs:</p>
-                  <p className="mt-1 text-[#585c58]">
-                    Income {formatInrPaise(data.totalIncomeEstimatePaise)} − Expenses {formatInrPaise(data.totalExpensesPaise)} − Cash Floor{" "}
-                    {formatInrPaise(data.affordabilityProfile.protected_cash_floor_paise)} → Safe 70% Ceiling:{" "}
-                    <strong className="font-mono text-[#292f21]">{formatInrPaise(data.affordabilityPreview.savingCeilingPaise)}</strong> (
-                    <strong className="font-mono text-[#292f21]">{formatInrPaise(data.affordabilityPreview.affordableDailyPaise)}/day</strong>)
-                  </p>
-                </div>
-
-                <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(4)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
-                    <ArrowLeft className="h-3.5 w-3.5" /> Back
-                  </button>
-                  <button type="button" onClick={() => void goToStep(6)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
-                    <span>Next: Create Savings Goal</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 6 */}
-            {step === 6 && data && (
-              <div className="space-y-4">
-                <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 6 — Create Your Own Savings Goal</h2>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 3 — Create Your Own Savings Goal</h2>
                   <p className="text-xs text-[#585c58]">Define your personal target amount, timeline, and priority. Multiple independent goals are supported.</p>
                 </div>
 
@@ -1417,10 +905,10 @@ export default function ProgressiveOnboardingPage() {
                 )}
 
                 <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(5)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
+                  <button type="button" onClick={() => void goToStep(2)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
-                  <button type="button" onClick={() => void goToStep(7)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
+                  <button type="button" onClick={() => void goToStep(4)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
                     <span>Next: Categories &amp; Subcategories</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1428,11 +916,11 @@ export default function ProgressiveOnboardingPage() {
               </div>
             )}
 
-            {/* STEP 7 */}
-            {step === 7 && data && (
+            {/* STEP 4 */}
+            {step === 4 && data && (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 7 — Dynamic Category &amp; Subcategory Tree</h2>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 4 — Dynamic Category &amp; Subcategory Tree</h2>
                   <p className="text-xs text-[#585c58]">
                     Build unlimited nested categories and assign allocations. Parent-child allocations never double-count and cannot exceed your goal target.
                   </p>
@@ -1551,10 +1039,10 @@ export default function ProgressiveOnboardingPage() {
                 )}
 
                 <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(6)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
+                  <button type="button" onClick={() => void goToStep(3)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
-                  <button type="button" onClick={() => void goToStep(8)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
+                  <button type="button" onClick={() => void goToStep(5)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
                     <span>Next: Participants (Optional)</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1562,11 +1050,11 @@ export default function ProgressiveOnboardingPage() {
               </div>
             )}
 
-            {/* STEP 8 */}
-            {step === 8 && data && (
+            {/* STEP 5 */}
+            {step === 5 && data && (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 8 — Family &amp; Participants (Optional)</h2>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 5 — Family &amp; Participants (Optional)</h2>
                   <p className="text-xs text-[#585c58]">Add only if you want family member or shared-goal attribution. Skip anytime if saving for yourself.</p>
                 </div>
 
@@ -1614,10 +1102,10 @@ export default function ProgressiveOnboardingPage() {
                 )}
 
                 <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(7)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
+                  <button type="button" onClick={() => void goToStep(4)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
-                  <button type="button" onClick={() => void goToStep(9)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
+                  <button type="button" onClick={() => void goToStep(6)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
                     <span>{data.participants.length === 0 ? "Skip & Next: Emergency Fund" : "Next: Emergency Fund"}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1625,11 +1113,11 @@ export default function ProgressiveOnboardingPage() {
               </div>
             )}
 
-            {/* STEP 9 */}
-            {step === 9 && data && (
+            {/* STEP 6 */}
+            {step === 6 && data && (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 9 — Separate Emergency Fund Pockets</h2>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 6 — Separate Emergency Fund Pockets</h2>
                   <p className="text-xs text-[#585c58]">
                     Your emergency fund starts honestly at ₹0.00 until you deposit or track contributions. Untouched by goal locks.
                   </p>
@@ -1685,10 +1173,10 @@ export default function ProgressiveOnboardingPage() {
                 )}
 
                 <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(8)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
+                  <button type="button" onClick={() => void goToStep(5)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
-                  <button type="button" onClick={() => void goToStep(10)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
+                  <button type="button" onClick={() => void goToStep(7)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
                     <span>Next: Money to Receive</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1696,11 +1184,11 @@ export default function ProgressiveOnboardingPage() {
               </div>
             )}
 
-            {/* STEP 10 */}
-            {step === 10 && data && (
+            {/* STEP 7 */}
+            {step === 7 && data && (
               <div className="space-y-4">
                 <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 10 — Money to Receive (Optional)</h2>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 7 — Money to Receive (Optional)</h2>
                   <p className="text-xs text-[#585c58]">Add payers who owe you money (tuition students, tenants, personal repayments).</p>
                 </div>
 
@@ -1796,10 +1284,10 @@ export default function ProgressiveOnboardingPage() {
                 )}
 
                 <div className="flex justify-between border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(9)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
+                  <button type="button" onClick={() => void goToStep(6)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
-                  <button type="button" onClick={() => void goToStep(11)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
+                  <button type="button" onClick={() => void goToStep(8)} className="inline-flex items-center gap-2 rounded-full bg-[#1e1e1c] px-5 py-2 text-xs font-semibold text-white">
                     <span>Next: Review &amp; Activate</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1807,11 +1295,11 @@ export default function ProgressiveOnboardingPage() {
               </div>
             )}
 
-            {/* STEP 11 */}
-            {step === 11 && data && (
+            {/* STEP 8 */}
+            {step === 8 && data && (
               <div className="space-y-5">
                 <div>
-                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 11 — Review Your Personalized Setup &amp; Activate</h2>
+                  <h2 className="text-lg font-medium text-[#1e1e1c]">Step 8 — Review Your Personalized Setup &amp; Activate</h2>
                   <p className="text-xs text-[#585c58]">
                     Verify everything you entered below. Optional skipped sections remain honestly blank and can be added later inside Settings or their workspace tabs.
                   </p>
@@ -1833,11 +1321,9 @@ export default function ProgressiveOnboardingPage() {
 
                   <div className="rounded-2xl border border-black/10 bg-[#f7f7f5] p-4 flex justify-between items-start">
                     <div>
-                      <p className="font-semibold text-[#1e1e1c]">3–5. Income, Expenses &amp; Cash Floor</p>
+                      <p className="font-semibold text-[#1e1e1c]">3–5. Goals, Categories &amp; Participants</p>
                       <p className="mt-1 text-[#585c58]">
-                        Sources: {data.incomeSources.length} ({formatInrPaise(data.totalIncomeEstimatePaise)}) · Expenses:{" "}
-                        {data.expenses.length} ({formatInrPaise(data.totalExpensesPaise)}) · Cash Floor:{" "}
-                        {formatInrPaise(data.affordabilityProfile.protected_cash_floor_paise)}
+                        Goals: {data.goals.length} · Categories: {data.categories.length} · Participants: {data.participants.length}
                       </p>
                     </div>
                     <button type="button" onClick={() => void goToStep(3)} className="text-[#485735] underline">
@@ -1847,31 +1333,19 @@ export default function ProgressiveOnboardingPage() {
 
                   <div className="rounded-2xl border border-black/10 bg-[#f7f7f5] p-4 flex justify-between items-start">
                     <div>
-                      <p className="font-semibold text-[#1e1e1c]">6–8. Goals, Categories &amp; Participants</p>
+                      <p className="font-semibold text-[#1e1e1c]">6–7. Emergency Fund &amp; Receivables</p>
                       <p className="mt-1 text-[#585c58]">
-                        Goals: {data.goals.length} · Categories: {data.categories.length} · Participants: {data.participants.length}
+                        Emergency pockets: {data.emergencyPockets.length} · Receivables payers: {data.receivables.length}
                       </p>
                     </div>
                     <button type="button" onClick={() => void goToStep(6)} className="text-[#485735] underline">
                       Edit
                     </button>
                   </div>
-
-                  <div className="rounded-2xl border border-black/10 bg-[#f7f7f5] p-4 flex justify-between items-start">
-                    <div>
-                      <p className="font-semibold text-[#1e1e1c]">9–10. Emergency Fund &amp; Receivables</p>
-                      <p className="mt-1 text-[#585c58]">
-                        Emergency pockets: {data.emergencyPockets.length} · Receivables payers: {data.receivables.length}
-                      </p>
-                    </div>
-                    <button type="button" onClick={() => void goToStep(9)} className="text-[#485735] underline">
-                      Edit
-                    </button>
-                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 pt-4">
-                  <button type="button" onClick={() => void goToStep(10)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
+                  <button type="button" onClick={() => void goToStep(7)} className="inline-flex items-center gap-1 text-xs text-[#585c58]">
                     <ArrowLeft className="h-3.5 w-3.5" /> Back
                   </button>
                   <button

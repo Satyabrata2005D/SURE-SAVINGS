@@ -45,7 +45,7 @@ export class SetuSandboxAdapter implements IAccountAggregatorProvider {
     const ref = `SETU-SBX-CONSENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     return {
       consentReference: ref,
-      redirectUrl: `/app/income?aaConsent=${encodeURIComponent(ref)}&purpose=${encodeURIComponent(request.purpose)}`,
+      redirectUrl: `/app/settings?aaConsent=${encodeURIComponent(ref)}&purpose=${encodeURIComponent(request.purpose)}`,
       status: "GRANTED",
       environment: "SANDBOX",
       isSandbox: true,

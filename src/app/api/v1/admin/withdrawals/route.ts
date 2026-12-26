@@ -8,7 +8,7 @@ import { appendAuditLog } from "@/infrastructure/security/audit";
 
 const ApprovalActionSchema = z.object({
   withdrawalId: z.string().uuid(),
-  stage: z.enum(["FIRST_APPROVAL", "SECOND_APPROVAL", "REJECT"]),
+  stage: z.enum(["FIRST_APPROVAL", "SECOND_APPROVAL", "APPROVE_EMERGENCY", "REJECT"]),
   notes: z.string().min(4).max(300),
 });
 
@@ -20,6 +20,9 @@ export async function GET() {
     const res = await tx.query<Record<string, unknown>>(
       `SELECT wr.id, wr.request_reference, u.customer_code, p.full_legal_name,
               wr.requested_amount_paise::TEXT, wr.reason, wr.is_medical_emergency,
+              wr.is_early_emergency_request,
+              ep.pocket_name AS emergency_pocket_name,
+              ep.maturity_date::TEXT AS emergency_maturity_date,
               wr.status::TEXT, wr.submitted_at::TEXT, wr.review_deadline_at::TEXT,
               wr.sla_deadline_at::TEXT, wr.cooling_off_completed_at::TEXT, wr.declined_persuasion_call,
               (SELECT json_agg(json_build_object(
@@ -36,8 +39,10 @@ export async function GET() {
        FROM withdrawal_requests wr
        JOIN users u ON u.id = wr.user_id
        LEFT JOIN user_profiles p ON p.user_id = u.id
+       LEFT JOIN emergency_pockets ep ON ep.id = wr.emergency_pocket_id
        WHERE wr.protected_commitment_id IS NOT NULL
-       ORDER BY wr.submitted_at DESC LIMIT 40`,
+          OR wr.is_early_emergency_request = TRUE
+       ORDER BY wr.submitted_at DESC LIMIT 60`,
     );
     return res.rows;
   });
@@ -61,8 +66,9 @@ export async function POST(req: NextRequest) {
         user_id: string;
         status: string;
         requested_amount_paise: string;
+        is_early_emergency_request: boolean;
       }>(
-        `SELECT id, user_id, status::TEXT, requested_amount_paise::TEXT
+        `SELECT id, user_id, status::TEXT, requested_amount_paise::TEXT, COALESCE(is_early_emergency_request, FALSE) AS is_early_emergency_request
          FROM withdrawal_requests WHERE id = $1 FOR UPDATE`,
         [input.withdrawalId],
       );
@@ -99,6 +105,43 @@ export async function POST(req: NextRequest) {
           [wr.user_id, `Your unlock request was declined by governance review: ${input.notes}`, wr.id],
         );
         return { data: { id: wr.id, status: "REJECTED" } };
+      }
+
+      if (input.stage === "APPROVE_EMERGENCY") {
+        if (!wr.is_early_emergency_request) {
+          return { invalid: "Direct emergency approval applies only to Emergency Fund early withdrawal requests." };
+        }
+        if (!["UNDER_REVIEW", "SLA_ESCALATED"].includes(wr.status)) {
+          return { invalid: `Cannot approve request in status ${wr.status}.` };
+        }
+        await tx.query(
+          `INSERT INTO withdrawal_approvals (withdrawal_request_id, admin_account_id, approval_stage, decision, review_notes)
+           VALUES ($1,$2,1,'APPROVED',$3)
+           ON CONFLICT (withdrawal_request_id, admin_account_id) DO NOTHING`,
+          [wr.id, auth.admin.adminId, input.notes],
+        );
+        await tx.query(
+          `UPDATE withdrawal_requests SET status = 'APPROVED', updated_at = now() WHERE id = $1`,
+          [wr.id],
+        );
+        await appendAuditLog(tx, {
+          actorType: "ADMIN",
+          actorId: auth.admin.adminId,
+          action: "EMERGENCY_EARLY_WITHDRAWAL_APPROVED",
+          resourceType: "WITHDRAWAL_REQUEST",
+          resourceId: wr.id,
+          customerId: wr.user_id,
+          previousState: { status: wr.status },
+          newState: { status: "APPROVED", approvedBy: auth.admin.adminCode },
+          reason: input.notes,
+        });
+        await tx.query(
+          `INSERT INTO notifications (
+             user_id, notification_type, title, message, language_code, channel, delivery_status, related_resource_type, related_resource_id, sent_at
+           ) VALUES ($1, 'EMERGENCY_WITHDRAWAL_APPROVED', 'Early emergency withdrawal approved', 'An administrator verified and approved your early withdrawal request. Open Emergency Fund to withdraw your money.', 'en', 'IN_APP', 'SENT', 'WITHDRAWAL_REQUEST', $2, now())`,
+          [wr.user_id, wr.id],
+        );
+        return { data: { id: wr.id, status: "APPROVED" } };
       }
 
       if (input.stage === "FIRST_APPROVAL") {
@@ -174,7 +217,7 @@ export async function POST(req: NextRequest) {
       await tx.query(
         `INSERT INTO notifications (
            user_id, notification_type, title, message, language_code, channel, delivery_status, related_resource_type, related_resource_id, sent_at
-         ) VALUES ($1, 'WITHDRAWAL_UNLOCKED', 'Goal funds unlocked for withdrawal', 'Two independent admins approved your unlock request. Enter your OTP in Protected Commitments to release funds to your bank account.', 'en', 'IN_APP', 'SENT', 'WITHDRAWAL_REQUEST', $2, now())`,
+         ) VALUES ($1, 'WITHDRAWAL_UNLOCKED', 'Withdrawal request approved', 'Two independent admins approved your withdrawal request. Open Emergency Fund to view your status and payslip.', 'en', 'IN_APP', 'SENT', 'WITHDRAWAL_REQUEST', $2, now())`,
         [wr.user_id, wr.id],
       );
 

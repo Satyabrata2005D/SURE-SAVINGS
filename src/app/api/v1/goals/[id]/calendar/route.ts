@@ -239,13 +239,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         id: string;
         target_amount_paise: string;
         end_date: string;
+        status: string;
         progress_counts_self_reported: boolean;
       }>(
-        `SELECT id, target_amount_paise::TEXT, end_date::TEXT, progress_counts_self_reported
+        `SELECT id, target_amount_paise::TEXT, end_date::TEXT, status::TEXT, progress_counts_self_reported
          FROM savings_goals WHERE id = $1 AND user_id = $2 FOR UPDATE`,
         [id, auth.customer.userId],
       );
       if (gRes.rows.length === 0) return { notFound: true as const };
+      if (gRes.rows[0].status === "COMPLETED") {
+        return { alreadyCompleted: true as const };
+      }
 
       const catCheck = await tx.query(`SELECT id FROM goal_categories WHERE id = $1 AND goal_id = $2`, [
         input.categoryId,
@@ -316,10 +320,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       );
       const dyn = calculateDynamicTarget(target, eligible, remainingDays);
 
+      let updatedStatus = goal.status;
       if (dyn.completed) {
-        await tx.query(`UPDATE savings_goals SET status = 'COMPLETED', completed_at = now() WHERE id = $1 AND status = 'ACTIVE'`, [
-          id,
-        ]);
+        await tx.query(
+          `UPDATE savings_goals
+           SET status = 'COMPLETED', completed_at = COALESCE(completed_at, now()), updated_at = now()
+           WHERE id = $1 AND status IN ('DRAFT', 'ACTIVE', 'EXTENDED', 'PAUSED')`,
+          [id],
+        );
+        updatedStatus = "COMPLETED";
       }
 
       await computeAndSnapshotSixBalances(tx, auth.customer.userId, true);
@@ -338,6 +347,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         remainingPaise: dyn.remainingPaise.toString(),
         requiredDailyPaise: dyn.requiredDailyPaise.toString(),
         completed: dyn.completed,
+        status: updatedStatus,
       };
       await completeIdempotentOperation(tx, {
         actorReference: auth.customer.userId,
@@ -352,6 +362,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if ("conflict" in outcome) return apiError("IDEMPOTENCY_CONFLICT", "Idempotency key conflict.");
     if ("notFound" in outcome) return apiError("GOAL_NOT_FOUND", "Goal not found.");
+    if ("alreadyCompleted" in outcome) {
+      return apiError(
+        "INVALID_STATE_TRANSITION",
+        "This goal is already completed and expired. Download its PDF statement instead.",
+      );
+    }
     if ("cached" in outcome) return apiSuccess(outcome.cached, 200);
     return apiSuccess(outcome.payload, 201);
   } catch (err) {
@@ -375,13 +391,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         id: string;
         target_amount_paise: string;
         end_date: string;
+        status: string;
         progress_counts_self_reported: boolean;
       }>(
-        `SELECT id, target_amount_paise::TEXT, end_date::TEXT, progress_counts_self_reported
+        `SELECT id, target_amount_paise::TEXT, end_date::TEXT, status::TEXT, progress_counts_self_reported
          FROM savings_goals WHERE id = $1 AND user_id = $2 FOR UPDATE`,
         [id, auth.customer.userId],
       );
       if (gRes.rows.length === 0) return { notFound: true as const };
+      if (gRes.rows[0].status === "COMPLETED") {
+        return { alreadyCompleted: true as const };
+      }
 
       const catCheck = await tx.query(`SELECT id FROM goal_categories WHERE id = $1 AND goal_id = $2`, [
         input.categoryId,
@@ -524,12 +544,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       if (dyn.completed) {
         await tx.query(
-          `UPDATE savings_goals SET status = 'COMPLETED', completed_at = COALESCE(completed_at, now()) WHERE id = $1 AND status IN ('ACTIVE','EXTENDED')`,
+          `UPDATE savings_goals
+           SET status = 'COMPLETED', completed_at = COALESCE(completed_at, now()), updated_at = now()
+           WHERE id = $1 AND status IN ('DRAFT','ACTIVE','EXTENDED','PAUSED')`,
           [id],
         );
       } else {
         await tx.query(
-          `UPDATE savings_goals SET status = 'ACTIVE', completed_at = NULL WHERE id = $1 AND status = 'COMPLETED'`,
+          `UPDATE savings_goals SET status = 'ACTIVE', completed_at = NULL, updated_at = now() WHERE id = $1 AND status = 'COMPLETED'`,
           [id],
         );
       }

@@ -73,7 +73,7 @@ test.describe("Email-Only 6-Digit OTP Verification & User-Driven Portal Flows", 
     expect(fatal).toHaveLength(0);
   });
 
-  test("Authenticated customer loads personal workspace, verification status API, and 11-step guided onboarding", async ({
+  test("Authenticated customer loads personal workspace, verification status API, and 8-step guided onboarding", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -99,8 +99,8 @@ test.describe("Email-Only 6-Digit OTP Verification & User-Driven Portal Flows", 
     expect(verJson.data.emailVerified).toBe(true);
 
     await page.goto("/app/onboarding");
-    await page.getByRole("button", { name: /4\. Expenses/i }).click();
-    await expect(page.getByText(/GUIDED CUSTOMER SETUP · STEP 4 OF 11/i)).toBeVisible();
+    await page.getByRole("button", { name: /3\. Savings Goals/i }).click();
+    await expect(page.getByText(/GUIDED CUSTOMER SETUP · STEP 3 OF 8/i)).toBeVisible();
 
     // Filter expected Chromium 409 log produced by testing intentional duplicate-email rejection
     const fatal = errors.filter((e) => !e.includes("WebGL") && !e.includes("409 (Conflict)"));

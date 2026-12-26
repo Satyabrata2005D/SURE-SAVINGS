@@ -45,16 +45,12 @@ export interface LocaleCatalog {
   portalNav: {
     dashboard: string;
     goals: string;
-    income: string;
     emergency: string;
-    commitments: string;
     receivables: string;
     analytics: string;
-    reports: string;
     ai: string;
     notifications: string;
     support: string;
-    privacy: string;
     settings: string;
     logout: string;
   };
@@ -116,16 +112,12 @@ export const MESSAGES: Record<SupportedLocale, LocaleCatalog> = {
     portalNav: {
       dashboard: "Overview",
       goals: "Goals & Calendar",
-      income: "Income & Affordability",
       emergency: "Emergency Fund",
-      commitments: "Protected Commitments",
       receivables: "Money to Collect",
       analytics: "Analytics & What-If",
-      reports: "Reports & Ledger",
       ai: "Read-Only Gemini",
       notifications: "Notifications",
       support: "Support",
-      privacy: "Privacy & DPDP",
       settings: "Settings & KYC",
       logout: "Sign out",
     },
@@ -186,16 +178,12 @@ export const MESSAGES: Record<SupportedLocale, LocaleCatalog> = {
     portalNav: {
       dashboard: "ড্যাশবোর্ড",
       goals: "লক্ষ্য ও ক্যালেন্ডার",
-      income: "আয় ও সামর্থ্য",
       emergency: "জরুরি তহবিল",
-      commitments: "সুরক্ষিত প্রতিশ্রুতি",
       receivables: "পাওনা টাকা (Collect)",
       analytics: "বিশ্লেষণ ও হোয়াট-ইফ",
-      reports: "রিপোর্ট ও লেজার",
       ai: "রিড-অনলি জেমিনি",
       notifications: "বিজ্ঞপ্তি",
       support: "সহায়তা",
-      privacy: "গোপনীয়তা ও DPDP",
       settings: "সেটিংস ও KYC",
       logout: "লগ আউট",
     },
@@ -256,16 +244,12 @@ export const MESSAGES: Record<SupportedLocale, LocaleCatalog> = {
     portalNav: {
       dashboard: "डैशबोर्ड",
       goals: "लक्ष्य व कैलेंडर",
-      income: "आय व सामर्थ्य",
       emergency: "आपातकालीन फंड",
-      commitments: "सुरक्षित प्रतिबद्धताएँ",
       receivables: "मिलने वाला पैसा",
       analytics: "विश्लेषण व व्हाट-इफ",
-      reports: "रिपोर्ट व लेज़र",
       ai: "रीड-ओनली जेमिनी",
       notifications: "सूचनाएँ",
       support: "सहायता",
-      privacy: "गोपनीयता व DPDP",
       settings: "सेटिंग्स व KYC",
       logout: "साइन आउट",
     },

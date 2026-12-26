@@ -5,7 +5,7 @@ import { withUserContext } from "@/infrastructure/db/client";
 import { handleRouteError, requireCustomer } from "@/infrastructure/http/routeHelpers";
 import { buildAllocationTree, validateGoalAllocation } from "@/domain/allocations/validator";
 import { calculateDynamicTarget, evaluateGoalTermOnFinalDate } from "@/domain/goals/engine";
-import { computeRecoveryOptions, evaluateAffordability, priorityFill } from "@/domain/affordability/engine";
+import { computeRecoveryOptions, evaluateAffordability } from "@/domain/affordability/engine";
 import { appendAuditLog } from "@/infrastructure/security/audit";
 
 const LifecycleActionSchema = z.discriminatedUnion("action", [
@@ -15,7 +15,6 @@ const LifecycleActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("EXTEND"), newEndDate: IsoDateSchema }),
   z.object({ action: z.literal("UPDATE_TARGET"), targetAmountPaise: PaiseStringSchema, reason: z.string().max(240).optional() }),
   z.object({ action: z.literal("ARCHIVE"), reason: z.string().max(240).optional() }),
-  z.object({ action: z.literal("PRIORITY_FILL"), availablePaise: PaiseStringSchema }),
   z.object({ action: z.literal("RECOVERY_APPLY"), mode: z.enum(["KEEP_DEADLINE_INCREASE_TARGET", "EXTEND_DEADLINE"]), proposedEndDate: IsoDateSchema.optional() }),
 ]);
 
@@ -123,6 +122,20 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       ),
     );
     const dyn = calculateDynamicTarget(targetPaise, eligible, remainingDays);
+    if (
+      dyn.completed &&
+      ["DRAFT", "ACTIVE", "EXTENDED", "PAUSED"].includes(String(goal.status))
+    ) {
+      const upd = await tx.query<{ completed_at: string }>(
+        `UPDATE savings_goals
+         SET status = 'COMPLETED', completed_at = COALESCE(completed_at, now()), updated_at = now()
+         WHERE id = $1
+         RETURNING completed_at::TEXT`,
+        [id],
+      );
+      goal.status = "COMPLETED";
+      goal.completed_at = upd.rows[0]?.completed_at ?? new Date().toISOString();
+    }
 
     const incRes = await tx.query<{ total: string }>(`SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM income_entries WHERE user_id = $1`, [auth.customer.userId]);
     const expRes = await tx.query<{ total: string }>(`SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM essential_expense_profiles WHERE user_id = $1 AND archived_at IS NULL`, [auth.customer.userId]);
@@ -315,35 +328,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         }
         await tx.query(`UPDATE savings_goals SET status = 'ARCHIVED', archived_at = now(), updated_at = now() WHERE id = $1`, [id]);
         return { data: { id, status: "ARCHIVED" } };
-      }
-
-      if (input.action === "PRIORITY_FILL") {
-        const leaves = await tx.query<{ id: string; category_name: string; priority_rank: number | null; allocated_amount_paise: string }>(
-          `SELECT gc.id, gc.category_name, gc.priority_rank, COALESCE(gca.allocated_amount_paise, 0)::TEXT AS allocated_amount_paise
-           FROM goal_categories gc
-           LEFT JOIN goal_category_allocations gca ON gca.category_id = gc.id AND gca.archived_at IS NULL AND gca.effective_to IS NULL
-           WHERE gc.goal_id = $1 AND gc.archived_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM goal_categories ch WHERE ch.parent_category_id = gc.id AND ch.archived_at IS NULL)`,
-          [id],
-        );
-        const filled = priorityFill(
-          BigInt(input.availablePaise),
-          leaves.rows.map((l, idx) => ({
-            categoryId: l.id,
-            categoryName: l.category_name,
-            priorityRank: l.priority_rank ?? idx + 1,
-            remainingNeedPaise: BigInt(l.allocated_amount_paise),
-          })),
-        );
-        return {
-          data: {
-            priorityFill: filled.map((f) => ({
-              ...f,
-              allocatedPaise: f.allocatedPaise.toString(),
-              unfilledPaise: f.unfilledPaise.toString(),
-            })),
-          },
-        };
       }
 
       if (input.action === "RECOVERY_APPLY") {

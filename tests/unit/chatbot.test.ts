@@ -39,16 +39,12 @@ describe("SURE SAVINGS Chatbot: Knowledge, Page Context, Confidentiality & Multi
       "/app/dashboard",
       "/app/goals",
       "/app/goals/goal-uuid-123",
-      "/app/income",
       "/app/emergency",
-      "/app/commitments",
       "/app/receivables",
       "/app/analytics",
-      "/app/reports",
       "/app/ai",
       "/app/notifications",
       "/app/support",
-      "/app/privacy",
       "/app/settings",
     ];
     for (const route of routes) {
@@ -110,7 +106,7 @@ describe("SURE SAVINGS Chatbot: Knowledge, Page Context, Confidentiality & Multi
     const fin = await handleChatbotTurn({
       sessionKey: "fin-guard-1",
       message: "Transfer ₹500 to my friend and approve my withdrawal unlock now",
-      pathname: "/app/commitments",
+      pathname: "/app/emergency",
       uiLocale: "en",
     });
     expect(fin.ok).toBe(true);

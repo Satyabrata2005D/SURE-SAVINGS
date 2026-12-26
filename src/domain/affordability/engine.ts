@@ -129,47 +129,6 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
   };
 }
 
-export interface PriorityAllocation {
-  categoryId: string;
-  categoryName?: string;
-  priorityRank: number;
-  remainingNeedPaise: MoneyPaise;
-}
-
-export interface PriorityFillOutput {
-  categoryId: string;
-  categoryName?: string;
-  priorityRank: number;
-  allocatedPaise: MoneyPaise;
-  unfilledPaise: MoneyPaise;
-}
-
-/**
- * ADV-02 (Section 4.3.8): Deterministic Priority Filling.
- * Fills lowest priorityRank (1, 2, 3...) first, never exceeds availablePaise or need.
- */
-export function priorityFill(
-  availablePaise: MoneyPaise,
-  categories: PriorityAllocation[],
-): PriorityFillOutput[] {
-  assertNonNegativePaise(availablePaise, "availablePaise");
-  let remaining = availablePaise;
-  const ordered = [...categories].sort((a, b) => a.priorityRank - b.priorityRank);
-  return ordered.map((category) => {
-    assertNonNegativePaise(category.remainingNeedPaise, `need(${category.categoryId})`);
-    const allocated =
-      remaining < category.remainingNeedPaise ? remaining : category.remainingNeedPaise;
-    remaining -= allocated;
-    return {
-      categoryId: category.categoryId,
-      categoryName: category.categoryName,
-      priorityRank: category.priorityRank,
-      allocatedPaise: allocated,
-      unfilledPaise: category.remainingNeedPaise - allocated,
-    };
-  });
-}
-
 export interface RealityCheckResult {
   isRealisticAtCurrentPace: boolean;
   requiredDailyPaise: MoneyPaise;

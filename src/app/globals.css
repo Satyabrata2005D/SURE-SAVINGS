@@ -417,3 +417,13 @@ dialog::backdrop {
     animation: none !important;
   }
 }
+
+/* Hide protected Admin KYC document viewer during browser printing or Save-as-PDF */
+@media print {
+  .ss-no-print-kyc,
+  .ss-no-print-kyc * {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+}

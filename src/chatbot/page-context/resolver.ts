@@ -76,7 +76,7 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
       "Verify +91 mobile number via OTP",
       "Choose profession category and starting income range",
       "Submit tokenized KYC reference (PAN/Voter ID/DL/Passport/DigiLocker token — never raw 12-digit Aadhaar)",
-      "Generate SS-* Customer ID and launch 11-step Guided Setup",
+      "Generate SS-* Customer ID and launch 8-step Guided Setup",
     ],
     featureAvailability: {
       accountCreation: "AVAILABLE",
@@ -93,7 +93,7 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
     helpArticleId: "authentication",
     availableActions: [
       "Switch between Phone/Email + Password and Mobile OTP Sign-In",
-      "Resume incomplete 11-step onboarding if not yet finished",
+      "Resume incomplete 8-step onboarding if not yet finished",
       "Navigate to New Registration (/auth/register) if you do not have an account yet",
     ],
     featureAvailability: {
@@ -163,12 +163,11 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
     match: (p) => p.startsWith("/app/goals/"),
     pageTitle: "Goal Workspace, Recursive Categories & Daily Savings Calendar",
     pagePurpose:
-      "Manages one specific goal: hierarchical categories & subcategories, target allocation validation, priority filling preview, optional family participants, Asia/Kolkata daily savings calendar, and recovery/deadline extension.",
+      "Manages one specific goal: hierarchical categories & subcategories, target allocation validation, optional family participants, Asia/Kolkata daily savings calendar, and recovery/deadline extension.",
     helpArticleId: "calendar",
     availableActions: [
       "Add, rename, or archive root categories and nested subcategories",
       "Save leaf category allocations without double-counting parents",
-      "Run Priority Fill Preview (Essential -> Important -> Desirable)",
       "Add or remove optional family/goal participants",
       "Log daily self-reported savings and inspect Saved / Partial / Missed / Above-Target days",
       "Pause, Resume, or Extend goal deadline under Recovery Mode",
@@ -177,28 +176,7 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
       recursiveCategoryTree: "AVAILABLE",
       allocationValidation: "AVAILABLE",
       dailySavingsCalendar: "AVAILABLE",
-      priorityFillPreview: "AVAILABLE",
       recoveryMode: "AVAILABLE",
-    },
-  },
-  {
-    routeId: "app-income",
-    match: (p) => p.startsWith("/app/income"),
-    pageTitle: "Income Management, Protected Cash Floor & Affordability",
-    pagePurpose:
-      "Records your own income sources, actual earnings entries, customer-defined expenses, committed obligations, and protected cash floor so the 70% surplus rule calculates realistic daily savings capacity, plus Setu AA sandbox observations.",
-    helpArticleId: "income",
-    availableActions: [
-      "Add, edit, or archive Daily/Weekly/Monthly/Quarterly/Yearly/Irregular income sources",
-      "Log actual earnings entries",
-      "Update Protected Cash Floor (C) and Obligations (K)",
-      "Add, edit, or archive custom recurring/one-time expenses",
-      "Grant or revoke read-only Setu Account Aggregator sandbox consent",
-    ],
-    featureAvailability: {
-      incomeAndExpenseCrud: "AVAILABLE",
-      cashFloorAnd70Rule: "AVAILABLE",
-      setuAccountAggregator: "SANDBOX_ONLY",
     },
   },
   {
@@ -217,26 +195,6 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
       separateEmergencyPockets: "AVAILABLE",
       instantEmergencyWithdrawal: "AVAILABLE",
       partnerSimulatedCustody: "SANDBOX_ONLY",
-    },
-  },
-  {
-    routeId: "app-commitments",
-    match: (p) => p.startsWith("/app/commitments"),
-    pageTitle: "Protected Commitments & Early Unlock Review",
-    pagePurpose:
-      "Lets customers lock eligible goal plans to prevent impulse withdrawals, preview exact daily-target impact before early unlocking, handle medical emergency fast-track or 24-hour cooling-off, and configure scheduled bill-date releases.",
-    helpArticleId: "protected-commitments",
-    availableActions: [
-      "Create a protected commitment against an active goal",
-      "Preview how an early withdrawal increases required daily savings",
-      "Submit an early unlock request (24h cooling-off or verified medical emergency route)",
-      "Add scheduled bill-date releases",
-    ],
-    featureAvailability: {
-      protectedCommitmentsLock: "AVAILABLE",
-      withdrawalImpactPreview: "AVAILABLE",
-      coolingOffAndDualApproval: "AVAILABLE",
-      liveBankPayoutExecution: "REQUIRES_REGULATED_PARTNER",
     },
   },
   {
@@ -273,22 +231,6 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
     featureAvailability: {
       liveCustomerAnalytics: "AVAILABLE",
       whatIfSimulator: "AVAILABLE",
-    },
-  },
-  {
-    routeId: "app-reports",
-    match: (p) => p.startsWith("/app/reports"),
-    pageTitle: "Reports, Ledger Journals & Export Centre",
-    pagePurpose:
-      "Displays your six balances alongside immutable double-entry ledger journal history and generates downloadable CSV, XLSX, or PDF statements.",
-    helpArticleId: "reports",
-    availableActions: [
-      "Inspect double-entry debit/credit journal postings",
-      "Generate and download CSV, XLSX, or PDF exports",
-    ],
-    featureAvailability: {
-      ledgerJournalViewer: "AVAILABLE",
-      exportCenterCsvXlsxPdf: "AVAILABLE",
     },
   },
   {
@@ -332,21 +274,6 @@ const ROUTE_DESCRIPTORS: RouteDescriptor[] = [
       supportTickets: "AVAILABLE",
       directPhoneAndEmail: "AVAILABLE",
       liveChatTransfer: "DISABLED",
-    },
-  },
-  {
-    routeId: "app-privacy",
-    match: (p) => p.startsWith("/app/privacy"),
-    pageTitle: "Privacy & DPDP Consent Controls",
-    pagePurpose:
-      "Manages purpose-specific DPDP Act 2023 processing consents and lets customers submit data access, correction, or erasure rights requests.",
-    helpArticleId: "privacy",
-    availableActions: [
-      "Review and toggle optional processing consents",
-      "Submit a DPDP rights request",
-    ],
-    featureAvailability: {
-      dpdpConsentControls: "AVAILABLE",
     },
   },
   {

@@ -27,7 +27,7 @@ const FEATURE_GROUPS = [
     items: [
       {
         label: "Dynamic Goals & Reality Check",
-        desc: "T_new = R ÷ D math & priority filling",
+        desc: "T_new = R ÷ D dynamic daily targets",
         href: "/app/goals",
         icon: Target,
       },
@@ -38,9 +38,9 @@ const FEATURE_GROUPS = [
         icon: Sliders,
       },
       {
-        label: "Emergency vs Protected Locks",
-        desc: "24h cool-off, OTP & medical fast-track",
-        href: "/app/commitments",
+        label: "Time-Locked Emergency Fund",
+        desc: "Maturity locks, admin approval & PDF payslips",
+        href: "/app/emergency",
         icon: Lock,
       },
       {
@@ -55,9 +55,9 @@ const FEATURE_GROUPS = [
     title: "Intelligence & Governance",
     items: [
       {
-        label: "Immutable Ledger & Exports",
-        desc: "Balanced journals in PDF, XLSX & CSV",
-        href: "/app/reports",
+        label: "Goal & Emergency PDF Payslips",
+        desc: "Downloadable date-wise PDF statements",
+        href: "/app/goals",
         icon: FileSpreadsheet,
       },
       {
@@ -67,9 +67,9 @@ const FEATURE_GROUPS = [
         icon: Sparkles,
       },
       {
-        label: "Setu AA & DPDP Privacy",
-        desc: "Consent boundaries & grievance redressal",
-        href: "/app/privacy",
+        label: "Settings, KYC & Support",
+        desc: "EN/BN/HI preferences, alerts & tickets",
+        href: "/app/settings",
         icon: HeartPulse,
       },
       {

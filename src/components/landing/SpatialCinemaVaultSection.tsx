@@ -18,27 +18,27 @@ const SpatialCinemaVaultCanvas = dynamic(
 
 const SANCTUARY_CATEGORIES = [
   {
-    id: "income-floor",
+    id: "overview-buffer",
     step: "01",
     badge: "CATEGORY 01",
-    name: "Income & Cash Floor",
-    subtag: "CUR-01 Protection",
-    headline: "Essentials always reserve before a single saving rupee leaves.",
-    formula: "Disposable Surplus = Max(0, Income − Essentials − Protected Cash Floor)",
-    ctaHref: "/app/income",
-    ctaLabel: "Explore Income & Floor",
+    name: "Overview & Smart Buffer",
+    subtag: "Six Separate Balances",
+    headline: "See every balance type clearly separated in one calm dashboard.",
+    formula: "Self-Reported Tracking  ·  Verified Custody  ·  Emergency  ·  Locked Reserves",
+    ctaHref: "/app/dashboard",
+    ctaLabel: "Open Overview",
     floats: [
       {
-        eyebrow: "HOUSEHOLD GUARANTEE",
-        sentence: "Groceries, rent, and medicine cash stay walled inside your protected floor.",
+        eyebrow: "CLEAR SEPARATION",
+        sentence: "Manual diary tracking never mixes with verified custody balances.",
       },
       {
         eyebrow: "ZERO HIDDEN DEBITS",
-        sentence: "Model A tracks patterns safely without touching real bank custody.",
+        sentence: "Model A tracks your goals safely without touching real bank custody.",
       },
       {
-        eyebrow: "DAILY ADAPTATION",
-        sentence: "Low-earning gig days drop safe daily requirements smoothly to zero risk.",
+        eyebrow: "LIVE SNAPSHOT",
+        sentence: "Overview pulls goals, emergency reserves, locks, and collections together.",
       },
     ],
   },
@@ -58,8 +58,8 @@ const SANCTUARY_CATEGORIES = [
         sentence: "Impossible schedules trigger automatic duration extensions cleanly.",
       },
       {
-        eyebrow: "PRIORITY FILLING (ADV-02)",
-        sentence: "Urgent family bills fill before optional wishlist subcategories.",
+        eyebrow: "DYNAMIC DAILY TARGET",
+        sentence: "Missed or extra days update your remaining daily target automatically.",
       },
       {
         eyebrow: "RECURSIVE LEAF CHECK",
@@ -71,12 +71,12 @@ const SANCTUARY_CATEGORIES = [
     id: "emergency-locks",
     step: "03",
     badge: "CATEGORY 03",
-    name: "Emergency & Protected Locks",
-    subtag: "24h Cool-Off + Dual Admin",
-    headline: "Dual administrative gates guard long-horizon goals without blocking emergencies.",
-    formula: "24h Cooling-Off + Customer OTP + 2 Distinct Admin Approvers + 3-Day SLA",
-    ctaHref: "/app/commitments",
-    ctaLabel: "Inspect Emergency & Locks",
+    name: "Time-Locked Emergency Fund",
+    subtag: "Maturity + Admin Approval",
+    headline: "Lock reserves for a chosen period with admin-reviewed early release.",
+    formula: "After Maturity: Direct Withdrawal  ·  Before Maturity: Admin Approval + PDF Payslip",
+    ctaHref: "/app/emergency",
+    ctaLabel: "Open Emergency Fund",
     floats: [
       {
         eyebrow: "THINK BEFORE UNLOCK (ADV-05)",

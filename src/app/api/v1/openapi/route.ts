@@ -56,9 +56,9 @@ export async function GET() {
         patch: { summary: "Update customer profile or EN/BN/HI language preference" },
         post: { summary: "M-04 Initiate tokenized KYC session (zero raw Aadhaar) or legal name request" },
       },
-      "/income": {
-        get: { summary: "M-05 Income sources, historical entries, and essential expense profiles" },
-        post: { summary: "Create income source, append entry, correct entry, or set affordability floor" },
+      "/kyc/document": {
+        get: { summary: "Always returns 403 — PAN Card & Identity Card proofs are restricted exclusively to the Admin KYC Verification Queue" },
+        post: { summary: "Upload BOTH required PAN Card + Identity Card (JPEG/PNG/WebP/PDF, max 5 MB each), encrypted AES-256-GCM at rest" },
       },
       "/goals": {
         get: { summary: "M-06 List customer goals with dynamic target & 70% surplus metrics" },
@@ -74,7 +74,7 @@ export async function GET() {
       },
       "/goals/{id}/allocations": {
         get: { summary: "Validate leaf-only allocations against goal target" },
-        post: { summary: "M-08 Save versioned category allocations & ADV-02 priority fill preview" },
+        post: { summary: "M-08 Save versioned category allocations" },
       },
       "/goals/{id}/calendar": {
         get: { summary: "M-10 Fetch daily calendar entries for goal" },
@@ -93,16 +93,18 @@ export async function GET() {
         get: { summary: "M-17 Six separate balance categories & immutable double-entry journals" },
       },
       "/emergency": {
-        get: { summary: "M-11 Isolated emergency pockets & balance" },
-        post: { summary: "Create emergency pocket or withdraw within verified emergency balance" },
+        get: { summary: "M-11 Time-locked emergency deposits, maturity status & withdrawal requests" },
+        post: { summary: "Create locked deposit, withdraw after maturity, or request Admin early approval" },
       },
-      "/commitments": {
-        get: { summary: "M-12 Protected commitments, ADV-01 bill instructions & withdrawal requests" },
-        post: { summary: "Lock commitment, ADV-05 impact preview, cooling-off/medical emergency withdrawal & OTP confirm" },
+      "/emergency/receipt-pdf": {
+        get: { summary: "Download Emergency Fund deposit/withdrawal PDF payslip with Admin decision" },
       },
       "/receivables": {
-        get: { summary: "M-15/16 Money to Receive ledger summary, searchable accounts, installments & reminders" },
-        post: { summary: "Create REC-* payer/schedule, YES/NO/PARTIAL/adjustment & ADV-12 minor-safe reminders" },
+        get: { summary: "M-15/16 Money to Collect continuous recurring ledger, previous/upcoming cycles & reminders" },
+        post: { summary: "Create REC-* payer/schedule, YES (spawns next cycle), NO (carries overdue forward), one-time completion" },
+      },
+      "/receivables/report-pdf": {
+        post: { summary: "Export selected student/payer IDs statement as paginated PDF" },
       },
       "/reports/exports": {
         get: { summary: "M-24 List generated CSV/XLSX/PDF export jobs" },
@@ -130,7 +132,10 @@ export async function GET() {
       },
       "/admin/overview": {
         get: { summary: "Admin KPIs, masked customer search, KYC cases, reconciliation, tickets & SHA-256 audit chain" },
-        post: { summary: "KYC decision, reconciliation resolve, support resolve, or scheduled worker run" },
+        post: { summary: "KYC decision (grants/revokes ✓ Verified badge + in-app notification), reconciliation resolve, support resolve, or worker run" },
+      },
+      "/admin/kyc/document/{caseId}": {
+        get: { summary: "Admin-only (SUPER_ADMIN/KYC_REVIEWER) decrypted inline stream (?slot=PAN_CARD|IDENTITY_CARD) with no-store headers & SHA-256 view audit" },
       },
       "/admin/withdrawals": {
         get: { summary: "Protected commitment withdrawal queue" },

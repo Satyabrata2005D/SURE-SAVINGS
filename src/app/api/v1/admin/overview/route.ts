@@ -165,8 +165,7 @@ export async function GET(req: NextRequest) {
           const targetPaise = BigInt(g.target_amount_paise);
           const reportedPaise = BigInt(sums.rows[0]?.reported ?? "0");
           const verifiedPaise = BigInt(sums.rows[0]?.verified ?? "0");
-          const savedSoFarPaise = g.progress_counts_self_reported ? reportedPaise + verifiedPaise : verifiedPaise;
-          const remainingPaise = targetPaise > savedSoFarPaise ? targetPaise - savedSoFarPaise : 0n;
+          const savedSoFarPaise = g.progress_counts_self_reported ? reportedPaise + verifiedPaise : verifiedPaise; const remainingPaise = targetPaise > savedSoFarPaise ? targetPaise - savedSoFarPaise : 0n;
           const endMs = new Date(`${g.end_date}T00:00:00Z`).getTime();
           const daysLeft = Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000) + 1);
           const dailyTargetPaise = daysLeft > 0 ? (remainingPaise / BigInt(daysLeft)) : remainingPaise;
@@ -255,11 +254,22 @@ export async function GET(req: NextRequest) {
     const kycCases = await tx.query<Record<string, unknown>>(
       `SELECT iv.id, u.customer_code, p.full_legal_name, iv.document_type, iv.status::TEXT,
               iv.provider_case_reference, iv.masked_identifier, iv.verification_method,
-              iv.submitted_at::TEXT, iv.rejection_reason
+              iv.submitted_at::TEXT, iv.verified_at::TEXT, iv.rejection_reason,
+              iv.correction_instructions,
+              COALESCE(iv.has_uploaded_document, FALSE) AS has_uploaded_document,
+              iv.uploaded_doc_mime, iv.uploaded_doc_name, iv.uploaded_doc_size,
+              iv.document_number_masked,
+              COALESCE(iv.has_pan_document, FALSE) AS has_pan_document,
+              iv.pan_number_masked, iv.pan_doc_mime, iv.pan_doc_name, iv.pan_doc_size,
+              COALESCE(iv.has_identity_document, FALSE) AS has_identity_document,
+              iv.identity_doc_type, iv.identity_doc_mime, iv.identity_doc_name, iv.identity_doc_size
        FROM identity_verifications iv
        JOIN users u ON u.id = iv.user_id
        LEFT JOIN user_profiles p ON p.user_id = u.id
-       ORDER BY iv.created_at DESC LIMIT 25`,
+       ORDER BY
+         CASE WHEN iv.status IN ('UNDER_REVIEW','SUBMITTED') THEN 0 ELSE 1 END ASC,
+         iv.created_at DESC
+       LIMIT 35`,
     );
 
     const reconciliationCases = await tx.query<Record<string, unknown>>(
@@ -293,6 +303,7 @@ export async function GET(req: NextRequest) {
         customerCode: c.customer_code,
         fullLegalName: c.full_legal_name,
         status: c.status,
+        legalNameVerified: c.legal_name_verified,
         phoneMasked: maskPhone(c.phone_e164),
         emailMasked: maskEmail(c.email),
         occupation: c.occupation_label,
@@ -328,7 +339,10 @@ export async function POST(req: NextRequest) {
         );
         if (cRes.rows.length === 0) return null;
         const c = cRes.rows[0];
-        const prof = await tx.query<{ full_legal_name: string }>(`SELECT full_legal_name FROM user_profiles WHERE user_id = $1`, [c.user_id]);
+        const prof = await tx.query<{ full_legal_name: string; preferred_language: string | null }>(
+          `SELECT full_legal_name, preferred_language FROM user_profiles WHERE user_id = $1`,
+          [c.user_id],
+        );
         await tx.query(
           `UPDATE identity_verifications
            SET status = $2::verification_status,
@@ -343,7 +357,33 @@ export async function POST(req: NextRequest) {
         );
         if (input.decision === "VERIFIED") {
           await tx.query(`UPDATE users SET legal_name_verified = TRUE WHERE id = $1`, [c.user_id]);
+        } else {
+          await tx.query(`UPDATE users SET legal_name_verified = FALSE WHERE id = $1`, [c.user_id]);
         }
+        const notifTitle =
+          input.decision === "VERIFIED"
+            ? "KYC Verified — Account Authenticated"
+            : input.decision === "CORRECTION_REQUIRED"
+              ? "KYC Correction Needed"
+              : "KYC Verification Rejected";
+        const notifMsg =
+          input.decision === "VERIFIED"
+            ? "Your PAN Card and Identity Card have been reviewed and approved by our Admin KYC desk. Your account now displays a green verified tick mark."
+            : `Admin KYC Desk update: ${input.reason}. Please re-upload your PAN Card and Identity Card in Settings & KYC.`;
+        await tx.query(
+          `INSERT INTO notifications (
+             user_id, notification_type, title, message, language_code, channel,
+             delivery_status, related_resource_type, related_resource_id, sent_at
+           ) VALUES ($1, $2, $3, $4, $5, 'IN_APP', 'SENT', 'IDENTITY_VERIFICATION', $6, now())`,
+          [
+            c.user_id,
+            `KYC_${input.decision}`,
+            notifTitle,
+            notifMsg,
+            prof.rows[0]?.preferred_language ?? "en",
+            input.caseId,
+          ],
+        );
         await appendAuditLog(tx, {
           actorType: "ADMIN",
           actorId: auth.admin.adminId,

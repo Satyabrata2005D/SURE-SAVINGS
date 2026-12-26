@@ -5,8 +5,10 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  BadgeCheck,
   CheckCircle2,
   DatabaseZap,
+  Eye,
   FileSearch,
   HeadphonesIcon,
   Lock,
@@ -22,6 +24,11 @@ import {
 } from "lucide-react";
 import { formatInrPaise } from "@/domain/money/money";
 import { SixBalanceTaxonomyGrid, type SixBalanceData } from "@/components/design-system/CorePrimitives";
+import {
+  KycVerifiedTick,
+  ProtectedKycDocumentViewer,
+  type KycDocSlotOption,
+} from "@/components/admin/ProtectedKycDocumentViewer";
 
 const PortalHeroHabitat3D = dynamic(
   () => import("@/components/three/PortalHeroHabitat3D").then((m) => m.PortalHeroHabitat3D),
@@ -43,6 +50,7 @@ interface OverviewPayload {
     customerCode: string;
     fullLegalName: string;
     status: string;
+    legalNameVerified?: boolean;
     phoneMasked: string;
     emailMasked: string;
     occupation: string | null;
@@ -58,6 +66,22 @@ interface OverviewPayload {
     provider_case_reference: string | null;
     masked_identifier: string | null;
     verification_method: string;
+    has_uploaded_document?: boolean;
+    uploaded_doc_mime?: string | null;
+    uploaded_doc_name?: string | null;
+    uploaded_doc_size?: number | null;
+    document_number_masked?: string | null;
+    has_pan_document?: boolean;
+    pan_number_masked?: string | null;
+    pan_doc_mime?: string | null;
+    pan_doc_name?: string | null;
+    pan_doc_size?: number | null;
+    has_identity_document?: boolean;
+    identity_doc_type?: string | null;
+    identity_doc_mime?: string | null;
+    identity_doc_name?: string | null;
+    identity_doc_size?: number | null;
+    correction_instructions?: string | null;
   }>;
   reconciliationCases: Array<{
     id: string;
@@ -187,6 +211,9 @@ interface WithdrawalRow {
   requested_amount_paise: string;
   reason: string;
   is_medical_emergency: boolean;
+  is_early_emergency_request?: boolean;
+  emergency_pocket_name?: string | null;
+  emergency_maturity_date?: string | null;
   status: string;
   submitted_at: string;
   review_deadline_at: string;
@@ -275,6 +302,45 @@ export default function AdminDashboardPage() {
 
   // Shared action note
   const [opNote, setOpNote] = useState("Verified against dual-person checklist and bank release rule.");
+  const [activeKycDoc, setActiveKycDoc] = useState<{
+    row: OverviewPayload["kycCases"][number];
+    initialSlot: "PAN_CARD" | "IDENTITY_CARD";
+    availableSlots: KycDocSlotOption[];
+  } | null>(null);
+
+  function openKycViewer(
+    k: OverviewPayload["kycCases"][number],
+    initialSlot: "PAN_CARD" | "IDENTITY_CARD",
+  ) {
+    const slots: KycDocSlotOption[] = [];
+    if (k.has_pan_document) {
+      slots.push({
+        slot: "PAN_CARD",
+        label: "PAN Card",
+        docType: "PAN",
+        maskedNumber: k.pan_number_masked || k.masked_identifier || "MASKED",
+      });
+    }
+    if (k.has_identity_document) {
+      slots.push({
+        slot: "IDENTITY_CARD",
+        label: `Identity Card (${k.identity_doc_type || "GOV ID"})`,
+        docType: k.identity_doc_type || "GOV_ID",
+        maskedNumber: k.document_number_masked || k.masked_identifier || "MASKED",
+      });
+    }
+    if (slots.length === 0 && k.has_uploaded_document) {
+      slots.push({
+        slot: k.document_type === "PAN" ? "PAN_CARD" : "IDENTITY_CARD",
+        label: k.document_type === "PAN" ? "PAN Card" : `Identity Card (${k.document_type})`,
+        docType: k.document_type,
+        maskedNumber: k.document_number_masked || k.masked_identifier || "MASKED",
+      });
+    }
+    if (slots.length === 0) return;
+    const effectiveSlot = slots.some((s) => s.slot === initialSlot) ? initialSlot : slots[0].slot;
+    setActiveKycDoc({ row: k, initialSlot: effectiveSlot, availableSlots: slots });
+  }
 
   const loadAll = useCallback(async () => {
     const params = new URLSearchParams();
@@ -315,7 +381,7 @@ export default function AdminDashboardPage() {
 
   async function handleWithdrawalDecision(
     withdrawalId: string,
-    stage: "FIRST_APPROVAL" | "SECOND_APPROVAL" | "REJECT",
+    stage: "FIRST_APPROVAL" | "SECOND_APPROVAL" | "APPROVE_EMERGENCY" | "REJECT",
   ) {
     setFeedback(null);
     const res = await fetch("/api/v1/admin/withdrawals", {
@@ -329,7 +395,7 @@ export default function AdminDashboardPage() {
     } else {
       setFeedback({
         kind: "ok",
-        msg: `Withdrawal ${stage} recorded -> New status: ${json.data.newStatus}`,
+        msg: `Withdrawal ${stage} recorded -> New status: ${json.data.status ?? json.data.newStatus}`,
       });
       await loadAll();
     }
@@ -670,6 +736,12 @@ export default function AdminDashboardPage() {
                           <span className="text-xs text-[#585c58]">
                             {w.customer_code} · {w.full_legal_name}
                           </span>
+                          {w.is_early_emergency_request && (
+                            <span className="rounded-full bg-[#e9eef7] px-2 py-0.5 text-[10px] font-semibold text-[#233754]">
+                              Emergency Fund · Early Withdrawal
+                              {w.emergency_pocket_name ? ` (${w.emergency_pocket_name})` : ""}
+                            </span>
+                          )}
                           {w.is_medical_emergency && (
                             <span className="rounded-full bg-[#fdecec] px-2 py-0.5 text-[10px] font-medium text-[#8b2828]">
                               Medical Emergency Expedited
@@ -679,6 +751,11 @@ export default function AdminDashboardPage() {
                         <p className="mt-1 text-xs text-[#1e1e1c]">
                           Amount: <strong className="tabular-nums">{formatInrPaise(w.requested_amount_paise)}</strong> —{" "}
                           {w.reason}
+                          {w.emergency_maturity_date ? (
+                            <span className="ml-2 text-[11px] text-[#686c68]">
+                              (Locked until {w.emergency_maturity_date})
+                            </span>
+                          ) : null}
                         </p>
                       </div>
                       <span className="rounded-full bg-white border border-[rgba(30,30,28,0.14)] px-3 py-1 text-xs font-medium text-[#292f21]">
@@ -701,13 +778,23 @@ export default function AdminDashboardPage() {
 
                     {["UNDER_REVIEW", "SLA_ESCALATED"].includes(w.status) && (
                       <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => void handleWithdrawalDecision(w.id, "FIRST_APPROVAL")}
-                          className="rounded-full bg-[#485735] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#292f21]"
-                        >
-                          Sign First Approval
-                        </button>
+                        {w.is_early_emergency_request ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleWithdrawalDecision(w.id, "APPROVE_EMERGENCY")}
+                            className="rounded-full bg-[#485735] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#292f21]"
+                          >
+                            Verify &amp; Approve Withdrawal
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleWithdrawalDecision(w.id, "FIRST_APPROVAL")}
+                            className="rounded-full bg-[#485735] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#292f21]"
+                          >
+                            Sign First Approval
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleWithdrawalDecision(w.id, "REJECT")}
@@ -740,7 +827,11 @@ export default function AdminDashboardPage() {
                     {w.status === "APPROVED" && (
                       <div className="inline-flex items-center gap-1.5 rounded-full bg-[#e9f5eb] border border-[#485735]/25 px-3 py-1 text-[11px] font-medium text-[#292f21]">
                         <CheckCircle2 className="h-3.5 w-3.5 text-[#485735]" aria-hidden="true" />
-                        <span>Both admin approvals complete — unlocked for customer withdrawal</span>
+                        <span>
+                          {w.is_early_emergency_request
+                            ? "Verified & approved — customer can now withdraw from Emergency Fund"
+                            : "Both admin approvals complete — unlocked for customer withdrawal"}
+                        </span>
                       </div>
                     )}
 
@@ -791,7 +882,10 @@ export default function AdminDashboardPage() {
                         {c.status}
                       </span>
                     </div>
-                    <div className="mt-1 font-medium text-[#1e1e1c]">{c.fullLegalName}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-[#1e1e1c]">
+                      <span>{c.fullLegalName}</span>
+                      {c.legalNameVerified && <KycVerifiedTick />}
+                    </div>
                     <div className="mt-0.5 text-[#686c68]">
                       {c.phoneMasked} · {c.emailMasked}
                     </div>
@@ -825,9 +919,7 @@ export default function AdminDashboardPage() {
                               {overview.customerOverview.customerCode}
                             </span>
                             {overview.customerOverview.legalNameVerified && (
-                              <span className="rounded-full bg-[#e6f3e0] px-2 py-0.5 text-[10px] font-medium text-[#292f21]">
-                                KYC Verified
-                              </span>
+                              <KycVerifiedTick label="✓ KYC Verified" />
                             )}
                           </div>
                           <h3 className="text-xl font-normal text-[#1e1e1c]">
@@ -988,27 +1080,108 @@ export default function AdminDashboardPage() {
         {/* TAB 3: KYC REVIEW */}
         {tab === "kyc" && (
           <section className="rounded-[24px] bg-white border border-[rgba(30,30,28,0.09)] p-6 shadow-[var(--ss-shadow-card)] space-y-4">
-            <h2 className="text-lg font-medium text-[#1e1e1c]">Tokenized KYC Review Queue</h2>
-            <p className="text-xs text-[#585c58]">
-              Raw Aadhaar numbers or photos are never stored. Admins inspect DigiLocker/PAN/Offline XML
-              verification tokens only.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-medium text-[#1e1e1c]">
+                  KYC Verification Queue (Admin-Only Protected Gov ID Review)
+                </h2>
+                <p className="text-xs text-[#585c58]">
+                  Supporting government ID documents uploaded by users are AES-256-GCM encrypted and
+                  viewable <strong>exclusively here</strong> inside the watermarked, anti-capture viewer.
+                  Downloads, printing, and capture shortcuts are blocked; every view is logged to the SHA-256 Audit Chain.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#485735]/30 bg-[#f4fdf6] px-3 py-1 text-[11px] font-semibold text-[#292f21]">
+                <Lock className="h-3 w-3 text-[#485735]" aria-hidden="true" />
+                <span>View-Only · No Screenshot Mode</span>
+              </span>
+            </div>
+
             <div className="space-y-3">
               {(overview?.kycCases ?? []).map((k) => (
                 <div
                   key={k.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[rgba(30,30,28,0.08)] bg-[#f7f7f5] p-4 text-xs"
                 >
-                  <div>
-                    <div className="font-medium text-[#1e1e1c]">
-                      {k.customer_code} · {k.full_legal_name} ({k.document_type})
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 font-medium text-[#1e1e1c]">
+                      <span>
+                        {k.customer_code} · {k.full_legal_name} ({k.document_type})
+                      </span>
+                      {k.status === "VERIFIED" ? (
+                        <KycVerifiedTick label="✓ VERIFIED" />
+                      ) : (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            k.status === "UNDER_REVIEW" || k.status === "SUBMITTED"
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {k.status}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[#585c58]">
-                      Token: <span className="font-mono">{k.masked_identifier || k.provider_case_reference}</span>{" "}
-                      · Method: {k.verification_method} · Status: <strong>{k.status}</strong>
+                      Ref:{" "}
+                      <span className="font-mono">
+                        {k.has_pan_document && k.has_identity_document
+                          ? `PAN ${k.pan_number_masked || "MASKED"} · ${k.identity_doc_type || "ID"}`
+                          : k.document_number_masked || k.masked_identifier || k.provider_case_reference}
+                      </span>{" "}
+                      · Method: {k.verification_method}
+                      {k.has_pan_document ? (
+                        <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-white border border-[#485735]/25 px-2 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                          <Lock className="h-2.5 w-2.5 text-[#485735]" aria-hidden="true" />
+                          PAN Card
+                        </span>
+                      ) : null}
+                      {k.has_identity_document ? (
+                        <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-white border border-[#485735]/25 px-2 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                          <Lock className="h-2.5 w-2.5 text-[#485735]" aria-hidden="true" />
+                          {k.identity_doc_type || "Identity Card"}
+                        </span>
+                      ) : null}
+                      {!k.has_pan_document && !k.has_identity_document && k.has_uploaded_document ? (
+                        <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-white border border-[#485735]/25 px-2 py-0.5 text-[10px] font-semibold text-[#292f21]">
+                          <Lock className="h-2.5 w-2.5 text-[#485735]" aria-hidden="true" />
+                          Encrypted Doc ({k.uploaded_doc_mime?.replace("image/", "").replace("application/", "").toUpperCase()}
+                          {k.uploaded_doc_size ? ` · ${Math.max(1, Math.round(k.uploaded_doc_size / 1024))} KB` : ""})
+                        </span>
+                      ) : null}
                     </div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {k.has_pan_document && (
+                      <button
+                        type="button"
+                        onClick={() => openKycViewer(k, "PAN_CARD")}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#485735] bg-[#eef5e6] px-3.5 py-1.5 font-semibold text-[#292f21] hover:bg-[#dfeacc]"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>View PAN Card</span>
+                      </button>
+                    )}
+                    {k.has_identity_document && (
+                      <button
+                        type="button"
+                        onClick={() => openKycViewer(k, "IDENTITY_CARD")}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#233754]/40 bg-[#edf2fa] px-3.5 py-1.5 font-semibold text-[#233754] hover:bg-[#dce6f5]"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>View Identity Card</span>
+                      </button>
+                    )}
+                    {!k.has_pan_document && !k.has_identity_document && k.has_uploaded_document && (
+                      <button
+                        type="button"
+                        onClick={() => openKycViewer(k, "IDENTITY_CARD")}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#485735] bg-[#eef5e6] px-3.5 py-1.5 font-semibold text-[#292f21] hover:bg-[#dfeacc]"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>View Protected ID</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -1019,12 +1192,13 @@ export default function AdminDashboardPage() {
                             decision: "VERIFIED",
                             reason: opNote,
                           },
-                          `Marked KYC case verified for ${k.customer_code}.`,
+                          `Marked KYC verified with ✓ badge for ${k.customer_code}.`,
                         )
                       }
-                      className="rounded-full bg-[#292f21] px-3.5 py-1.5 text-white"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#292f21] px-3.5 py-1.5 font-medium text-white hover:bg-[#1f5c2d]"
                     >
-                      Approve KYC
+                      <BadgeCheck className="h-3.5 w-3.5 text-[#86efac]" aria-hidden="true" />
+                      <span>Approve KYC</span>
                     </button>
                     <button
                       type="button"
@@ -1610,6 +1784,41 @@ export default function AdminDashboardPage() {
           </section>
         )}
       </div>
+
+      {activeKycDoc && (
+        <ProtectedKycDocumentViewer
+          caseId={activeKycDoc.row.id}
+          customerCode={activeKycDoc.row.customer_code}
+          customerName={activeKycDoc.row.full_legal_name}
+          availableSlots={activeKycDoc.availableSlots}
+          initialSlot={activeKycDoc.initialSlot}
+          adminCode={adminAccount?.adminCode || "ADMIN"}
+          adminEmail={adminAccount?.email || "kyc-desk@suresavings.in"}
+          onClose={() => setActiveKycDoc(null)}
+          onApprove={async () => {
+            await postOverviewAction(
+              {
+                action: "KYC_DECISION",
+                caseId: activeKycDoc.row.id,
+                decision: "VERIFIED",
+                reason: opNote,
+              },
+              `Approved PAN Card & Identity Card and granted ✓ Verified badge to ${activeKycDoc.row.customer_code}.`,
+            );
+          }}
+          onRequestCorrection={async () => {
+            await postOverviewAction(
+              {
+                action: "KYC_DECISION",
+                caseId: activeKycDoc.row.id,
+                decision: "CORRECTION_REQUIRED",
+                reason: opNote,
+              },
+              `Requested KYC document correction for ${activeKycDoc.row.customer_code}.`,
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

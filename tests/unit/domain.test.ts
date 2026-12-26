@@ -14,7 +14,6 @@ import {
   checkGoalReality,
   computeRecoveryOptions,
   evaluateAffordability,
-  priorityFill,
 } from "../../src/domain/affordability/engine";
 import { calculateDynamicTarget, evaluateGoalTermOnFinalDate } from "../../src/domain/goals/engine";
 import { validateBalancedJournal } from "../../src/domain/ledger/engine";
@@ -136,16 +135,7 @@ describe("Dynamic Target & 70% Surplus Rule (Section 4.3.11)", () => {
     expect(res.feasibility).toBe("TIGHT");
   });
 
-  it("handles priority filling (ADV-02), reality check (ADV-03) and recovery (ADV-04)", () => {
-    const filled = priorityFill(350_000n, [
-      { categoryId: "c2", priorityRank: 2, remainingNeedPaise: 300_000n },
-      { categoryId: "c1", priorityRank: 1, remainingNeedPaise: 200_000n },
-    ]);
-    expect(filled[0].categoryId).toBe("c1");
-    expect(filled[0].allocatedPaise).toBe(200_000n);
-    expect(filled[1].allocatedPaise).toBe(150_000n);
-    expect(filled[1].unfilledPaise).toBe(150_000n);
-
+  it("handles reality check (ADV-03) and recovery (ADV-04)", () => {
     const reality = checkGoalReality(600_000n, 20, 17_500n);
     expect(reality.isRealisticAtCurrentPace).toBe(false);
     expect(reality.suggestedTotalDays).toBe(35);

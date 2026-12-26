@@ -150,13 +150,7 @@ test.describe("SURE SAVINGS End-to-End Verification", () => {
     await page.getByRole("button", { name: /Run What-If Forecast/i }).click();
     await expect(page.getByText(/70% Safe Period Budget/i)).toBeVisible();
 
-    // 6. Reports & Immutable Ledger page
-    await page.goto("/app/reports");
-    await expect(page.getByRole("heading", { name: /Reports & Immutable Transaction Ledger/i })).toBeVisible();
-    await page.getByRole("button", { name: /Export PDF Report/i }).click();
-    await expect(page.getByText(/Generated/i).first()).toBeVisible();
-
-    // 7. Read-Only AI Prompt Injection Defense
+    // 6. Read-Only AI Prompt Injection Defense
     await page.goto("/app/ai");
     await page.getByRole("button", { name: /Test Prompt-Injection Defense/i }).click();
     await expect(page.getByText(/read-only/i).first()).toBeVisible();
@@ -174,10 +168,10 @@ test.describe("SURE SAVINGS End-to-End Verification", () => {
     const forbiddenAdmin = await page.request.get("/api/v1/admin/overview");
     expect(forbiddenAdmin.status()).toBe(401);
 
-    // 2. Submit a Protected Commitment withdrawal preview as Customer SS-0000000003 first
-    await page.goto("/app/commitments");
-    await page.getByRole("button", { name: /1\. Preview Target & SLA Impact/i }).click();
-    await expect(page.getByText(/Remaining Protected/i).first()).toBeVisible();
+    // 2. Verify Emergency Fund two-system page renders cleanly as Customer
+    await page.goto("/app/emergency");
+    await expect(page.getByRole("heading", { name: /Deposit System/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Withdrawal System/i })).toBeVisible();
 
     // Ensure clean cookies or sign in as Admin ADM-002 (Approver 1)
     await context.clearCookies();

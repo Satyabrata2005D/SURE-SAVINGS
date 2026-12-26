@@ -48,10 +48,11 @@ export async function GET() {
       allow_unallocated_activation: boolean;
       progress_counts_self_reported: boolean;
       version: number;
+      completed_at: string | null;
     }>(
       `SELECT id, goal_name, description, target_amount_paise::TEXT, start_date::TEXT, end_date::TEXT,
               timezone_name, status::TEXT, priority_rank, allow_unallocated_activation,
-              progress_counts_self_reported, version
+              progress_counts_self_reported, version, completed_at::TEXT
        FROM savings_goals
        WHERE user_id = $1 AND archived_at IS NULL
        ORDER BY COALESCE(priority_rank, 999) ASC, created_at DESC`,
@@ -107,6 +108,23 @@ export async function GET() {
       const remainingDays = Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000));
 
       const dyn = calculateDynamicTarget(target, eligible, remainingDays);
+      let resolvedStatus = g.status;
+      let resolvedCompletedAt = g.completed_at;
+      if (
+        dyn.completed &&
+        ["DRAFT", "ACTIVE", "EXTENDED", "PAUSED"].includes(resolvedStatus)
+      ) {
+        const upd = await tx.query<{ completed_at: string }>(
+          `UPDATE savings_goals
+           SET status = 'COMPLETED', completed_at = COALESCE(completed_at, now()), updated_at = now()
+           WHERE id = $1
+           RETURNING completed_at::TEXT`,
+          [g.id],
+        );
+        resolvedStatus = "COMPLETED";
+        resolvedCompletedAt = upd.rows[0]?.completed_at ?? new Date().toISOString();
+      }
+
       const aff = evaluateAffordability({
         goalTargetPaise: target,
         eligibleSavingsPaise: eligible,
@@ -127,7 +145,8 @@ export async function GET() {
         startDate: g.start_date,
         endDate: g.end_date,
         timezoneName: g.timezone_name,
-        status: g.status,
+        status: resolvedStatus,
+        completedAt: resolvedCompletedAt,
         priorityRank: g.priority_rank,
         allowUnallocatedActivation: g.allow_unallocated_activation,
         progressCountsSelfReported: g.progress_counts_self_reported,

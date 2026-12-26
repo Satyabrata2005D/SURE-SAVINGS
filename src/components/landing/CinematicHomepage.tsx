@@ -790,10 +790,10 @@ export function CinematicHomepage({
                     <Info className="h-4 w-4 text-[#686c68]" aria-hidden="true" />
                   </div>
                   <Link
-                    href="/app/income"
+                    href="/app/goals"
                     className="mt-3 flex min-h-[36px] items-center justify-between rounded-full bg-[#020202] px-4 text-xs font-medium text-white transition hover:bg-[#292f21]"
                   >
-                    <span>Open Affordability</span>
+                    <span>Open Goals</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </Spatial3DCard>
@@ -1260,15 +1260,15 @@ export function CinematicHomepage({
           </div>
 
           <div className="border-l border-black/10 pl-6">
-            <h3 className="text-sm font-semibold text-[#1e1e1c]">Customer &amp; Privacy</h3>
+            <h3 className="text-sm font-semibold text-[#1e1e1c]">Customer Settings &amp; Support</h3>
             <p className="mt-1 text-xs text-[#585c58]">
-              DPDP Act 2023 consent controls, grievance redressal, and multilingual support.
+              Tokenized KYC, multilingual preferences (EN / BN / HI), notifications, and direct support.
             </p>
             <Link
-              href="/app/privacy"
+              href="/app/settings"
               className="mt-6 inline-flex items-center gap-2 text-xs font-semibold text-[#1e1e1c] hover:text-[#485735]"
             >
-              <span>Privacy &amp; Grievance Center</span>
+              <span>Settings &amp; KYC</span>
               <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#485735] text-white">
                 <ArrowRight className="h-3 w-3" aria-hidden="true" />
               </span>

@@ -105,6 +105,9 @@ async function applyMigrations(exec: DbExecutor): Promise<void> {
     "005_zero_cost_phone_verification_status.sql",
     "006_permanent_email_immutability.sql",
     "007_admin_self_registration_and_deletion.sql",
+    "008_emergency_lock_and_early_withdrawal.sql",
+    "009_kyc_document_vault.sql",
+    "010_kyc_pan_and_identity_slots.sql",
   ];
   for (const file of files) {
     const full = path.join(dir, file);

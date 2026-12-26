@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import fc from "fast-check";
 import { distributeRemainderPaise, divideRoundHalfEven } from "../../src/domain/money/money";
 import { calculateDynamicTarget } from "../../src/domain/goals/engine";
-import { evaluateAffordability, priorityFill } from "../../src/domain/affordability/engine";
+import { evaluateAffordability } from "../../src/domain/affordability/engine";
 import { calculateOutstanding } from "../../src/domain/receivables/engine";
 import { validateBalancedJournal } from "../../src/domain/ledger/engine";
 
@@ -89,30 +89,6 @@ describe("Property-Based Mathematical Invariants (Section 10.4)", () => {
           expect(res.recommendedDailyPaise <= res.affordableDailyPaise).toBe(true);
           expect(res.recommendedDailyPaise <= res.requiredDailyPaise).toBe(true);
           expect(res.dailyGapPaise >= 0n).toBe(true);
-        },
-      ),
-      { numRuns: 2000 },
-    );
-  });
-
-  it("ensures priority fill never exceeds available funds or category needs", () => {
-    fc.assert(
-      fc.property(
-        fc.bigInt({ min: 0n, max: 10_000_000n }),
-        fc.array(fc.bigInt({ min: 0n, max: 3_000_000n }), { minLength: 1, maxLength: 10 }),
-        (available, needs) => {
-          const cats = needs.map((n, i) => ({
-            categoryId: `cat-${i}`,
-            priorityRank: i + 1,
-            remainingNeedPaise: n,
-          }));
-          const out = priorityFill(available, cats);
-          const sumAllocated = out.reduce((a, b) => a + b.allocatedPaise, 0n);
-          expect(sumAllocated <= available).toBe(true);
-          for (let i = 0; i < out.length; i++) {
-            expect(out[i].allocatedPaise <= cats[i].remainingNeedPaise).toBe(true);
-            expect(out[i].allocatedPaise + out[i].unfilledPaise).toBe(cats[i].remainingNeedPaise);
-          }
         },
       ),
       { numRuns: 2000 },
