@@ -72,6 +72,14 @@ export async function GET() {
        ORDER BY created_at DESC LIMIT 5`,
       [auth.customer.userId],
     );
+    const auditRes = await tx.query<Record<string, unknown>>(
+      `SELECT id, action, resource_type, reason, occurred_at::TEXT
+       FROM audit_logs
+       WHERE customer_id = $1
+       ORDER BY occurred_at DESC
+       LIMIT 10`,
+      [auth.customer.userId],
+    );
     const row = pRes.rows[0];
     const latestKyc = (kycRes.rows[0] ?? { status: "NOT_SUBMITTED" }) as Record<string, unknown>;
     const kycVerified =
@@ -85,6 +93,7 @@ export async function GET() {
       kycVerified,
       kycHistory: kycRes.rows,
       latestKyc,
+      securityActivity: auditRes.rows,
     };
   });
 

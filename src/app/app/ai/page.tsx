@@ -18,9 +18,10 @@ interface NumericalClaim {
 
 interface AiInteractionRow {
   id: string;
-  question: string;
-  response_text: string;
-  unsupported_claims_detected: boolean;
+  provider_name: string;
+  model_identifier: string;
+  provenance_summary: NumericalClaim[] | null;
+  output_validation_status: string;
   created_at: string;
 }
 
@@ -140,7 +141,6 @@ export default function ReadOnlyAiExplainerPage() {
                     type="button"
                     onClick={() => {
                       setQuestion(sample);
-                      void askQuestion(undefined, sample);
                     }}
                     className={`rounded-full px-3 py-1 text-[11px] border transition-colors ${
                       idx === 3
@@ -208,9 +208,11 @@ export default function ReadOnlyAiExplainerPage() {
                 </div>
               )}
 
-              <p className="text-[11px] text-[#686c68] border-t border-[rgba(30,30,28,0.08)] pt-2">
-                Mandatory Review Notice: {latestAnswer.requiresUserReview ? "AI explanations do not execute transactions or verify deposits." : ""}
-              </p>
+              {latestAnswer.requiresUserReview && (
+                <p className="text-[11px] text-[#686c68] border-t border-[rgba(30,30,28,0.08)] pt-2">
+                  Mandatory Review Notice: AI explanations do not execute transactions or verify deposits.
+                </p>
+              )}
             </div>
           )}
         </section>
@@ -226,8 +228,29 @@ export default function ReadOnlyAiExplainerPage() {
                   key={item.id}
                   className="rounded-2xl border border-[rgba(30,30,28,0.08)] bg-[#f7f7f5] p-3.5 text-xs space-y-1.5"
                 >
-                  <div className="font-medium text-[#1e1e1c]">{item.question}</div>
-                  <div className="text-[#585c58] line-clamp-3">{item.response_text}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#1e1e1c]">
+                      {item.provider_name} · <span className="font-mono font-normal text-[#585c58]">{item.model_identifier}</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        item.output_validation_status === "REJECTED"
+                          ? "bg-[#fdecec] text-[#8b2828]"
+                          : "bg-[#e9f5eb] text-[#292f21]"
+                      }`}
+                    >
+                      {item.output_validation_status}
+                    </span>
+                  </div>
+                  {Array.isArray(item.provenance_summary) && item.provenance_summary.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px] text-[#585c58]">
+                      {item.provenance_summary.slice(0, 4).map((claim, idx) => (
+                        <span key={idx} className="rounded bg-white px-2 py-0.5 border border-black/10 tabular-nums">
+                          {claim.value}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="text-[11px] text-[#686c68]">
                     {new Date(item.created_at).toLocaleString("en-IN")}
                   </div>

@@ -99,11 +99,34 @@ export default function EmergencyFundPage() {
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawReason, setWithdrawReason] = useState("");
 
+  const [runway, setRunway] = useState<{
+    monthsTenths: number;
+    status: string;
+    rationale: string;
+    emergSharePct: number;
+    goalSharePct: number;
+    monthlyEssentialsPaise: string;
+  } | null>(null);
+
   const refresh = useCallback(async () => {
-    const res = await fetch("/api/v1/emergency", { cache: "no-store" });
+    const [res, insRes] = await Promise.all([
+      fetch("/api/v1/emergency", { cache: "no-store" }),
+      fetch("/api/v1/planning/insights", { cache: "no-store" }),
+    ]);
     const json = await res.json();
     if (json.success) {
       setData(json.data);
+    }
+    const insJson = await insRes.json();
+    if (insJson.success && insJson.data?.dynamicRate) {
+      setRunway({
+        monthsTenths: insJson.data.dynamicRate.emergencyRunwayMonthsTenths,
+        status: insJson.data.dynamicRate.runwayStatus,
+        rationale: insJson.data.dynamicRate.rationale,
+        emergSharePct: Math.round(Number(insJson.data.dynamicRate.emergencyAllocationShareBps) / 100),
+        goalSharePct: Math.round(Number(insJson.data.dynamicRate.goalAllocationShareBps) / 100),
+        monthlyEssentialsPaise: insJson.data.cashflow.monthlyEssentialExpensesPaise,
+      });
     }
   }, []);
 
@@ -360,7 +383,6 @@ export default function EmergencyFundPage() {
         <p className="relative z-10 mt-2 font-mono text-3xl font-semibold text-white sm:text-4xl tabular-nums">
           {formatInrPaise(summary?.totalBalancePaise ?? data?.availableEmergencyBalancePaise ?? "0", true)}
         </p>
-
         <div className="relative z-10 mt-5 grid grid-cols-1 gap-3 border-t border-white/15 pt-4 sm:grid-cols-3 text-xs">
           <div className="rounded-xl bg-white/10 px-3.5 py-2.5">
             <span className="flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.1em] text-[#ededd2]/80">
@@ -392,6 +414,26 @@ export default function EmergencyFundPage() {
           <p className="relative z-10 mt-3 text-[11px] text-[#ededd2]/75">
             Note: {formatInrPaise(legacyPaise.toString())} is from earlier unallocated reserve entries in your ledger.
           </p>
+        )}
+        {runway && (
+          <div className="relative z-10 mt-4 rounded-2xl border border-white/15 bg-black/20 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[#ededd2]">
+                Runway: <strong>{(runway.monthsTenths / 10).toFixed(1)} months</strong> of essential expenses (
+                {formatInrPaise(runway.monthlyEssentialsPaise)}/mo)
+              </span>
+              <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold">
+                {runway.status} · Suggested Split: {runway.emergSharePct}% Emerg / {runway.goalSharePct}% Goals
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/15">
+              <div
+                className="h-full rounded-full bg-[#c9df96]"
+                style={{ width: `${Math.min(100, Math.round((runway.monthsTenths / 60) * 100))}%` }}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[#ededd2]/80">{runway.rationale}</p>
+          </div>
         )}
       </div>
 

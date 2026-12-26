@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -96,6 +97,19 @@ async function getPgliteInstance(): Promise<PGlite> {
 }
 
 async function applyMigrations(exec: DbExecutor): Promise<void> {
+  await exec.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      filename TEXT PRIMARY KEY,
+      checksum_sha256 TEXT NOT NULL,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  const appliedRes = await exec.query<{ filename: string; checksum_sha256: string }>(
+    `SELECT filename, checksum_sha256 FROM schema_migrations`,
+  );
+  const applied = new Map(appliedRes.rows.map((r) => [r.filename, r.checksum_sha256]));
+
   const dir = getMigrationsDir();
   const files = [
     "001_initial_schema.sql",
@@ -111,10 +125,19 @@ async function applyMigrations(exec: DbExecutor): Promise<void> {
   ];
   for (const file of files) {
     const full = path.join(dir, file);
-    if (fs.existsSync(full)) {
-      const sql = fs.readFileSync(full, "utf8");
-      await exec.exec(sql);
+    if (!fs.existsSync(full)) continue;
+    const sql = fs.readFileSync(full, "utf8");
+    const checksum = crypto.createHash("sha256").update(sql, "utf8").digest("hex");
+    if (applied.has(file)) {
+      continue; // Already applied — skip full DDL re-execution on cold start
     }
+    await exec.exec(sql);
+    await exec.query(
+      `INSERT INTO schema_migrations (filename, checksum_sha256)
+       VALUES ($1, $2)
+       ON CONFLICT (filename) DO NOTHING`,
+      [file, checksum],
+    );
   }
 }
 

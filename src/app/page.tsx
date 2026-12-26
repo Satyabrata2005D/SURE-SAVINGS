@@ -1,6 +1,7 @@
 import React from "react";
 import { ensureDemoSeeded } from "@/infrastructure/db/seed";
 import { withSystemContext } from "@/infrastructure/db/client";
+import { loadNormalizedCustomerCashflow } from "@/infrastructure/db/cashflowQueries";
 import { computeAndSnapshotSixBalances } from "@/infrastructure/ledger/ledgerService";
 import { calculateDynamicTarget } from "@/domain/goals/engine";
 import { evaluateAffordability } from "@/domain/affordability/engine";
@@ -54,30 +55,14 @@ export default async function HomePage() {
     let previewData = null;
 
     if (demoUser) {
-      const [sixBalances, goalsRes, incRes, expRes, affRes, recRes] = await Promise.all([
+      const [sixBalances, goalsRes, cf, recRes] = await Promise.all([
         computeAndSnapshotSixBalances(tx, demoUser.id, false),
         tx.query<{ id: string; goal_name: string; target_amount_paise: string; end_date: string }>(
           `SELECT id, goal_name, target_amount_paise::TEXT, end_date::TEXT
            FROM savings_goals WHERE user_id = $1 AND status = 'ACTIVE' ORDER BY priority_rank ASC LIMIT 1`,
           [demoUser.id],
         ),
-        tx.query<{ total: string }>(
-          `SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM income_entries WHERE user_id = $1`,
-          [demoUser.id],
-        ),
-        tx.query<{ total: string }>(
-          `SELECT COALESCE(SUM(amount_paise),0)::TEXT AS total FROM essential_expense_profiles WHERE user_id = $1 AND archived_at IS NULL`,
-          [demoUser.id],
-        ),
-        tx.query<{
-          committed_obligations_paise: string;
-          protected_cash_floor_paise: string;
-          period_days: number;
-        }>(
-          `SELECT committed_obligations_paise::TEXT, protected_cash_floor_paise::TEXT, period_days
-           FROM affordability_profiles WHERE user_id = $1`,
-          [demoUser.id],
-        ),
+        loadNormalizedCustomerCashflow(tx, demoUser.id),
         tx.query<{ total: string }>(
           `SELECT COALESCE(SUM(ri.outstanding_amount_paise),0)::TEXT AS total
            FROM receivable_installments ri
@@ -88,7 +73,7 @@ export default async function HomePage() {
       ]);
 
       const goal = goalsRes.rows[0];
-      const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      const istToday = cf.istToday;
       const remainingDays = goal
         ? Math.max(
             1,
@@ -100,17 +85,18 @@ export default async function HomePage() {
         : 20;
       const eligible = BigInt(sixBalances.selfReportedSavingsPaise) + BigInt(sixBalances.verifiedDepositedBalancePaise);
       const dyn = goal ? calculateDynamicTarget(BigInt(goal.target_amount_paise), eligible, remainingDays) : null;
-      const affProf = affRes.rows[0];
       const aff = goal
         ? evaluateAffordability({
             goalTargetPaise: BigInt(goal.target_amount_paise),
             eligibleSavingsPaise: eligible,
             remainingDays,
-            incomePeriodPaise: BigInt(incRes.rows[0]?.total ?? "0"),
-            essentialExpensesPaise: BigInt(expRes.rows[0]?.total ?? "0"),
-            committedObligationsPaise: BigInt(affProf?.committed_obligations_paise ?? "0"),
-            protectedCashFloorPaise: BigInt(affProf?.protected_cash_floor_paise ?? "0"),
-            periodDays: affProf?.period_days ?? 30,
+            incomePeriodPaise: cf.periodIncomePaise,
+            essentialExpensesPaise: cf.normalizedExpensesPaise,
+            committedObligationsPaise: cf.committedObligationsPaise,
+            protectedCashFloorPaise: cf.protectedCashFloorPaise,
+            periodDays: cf.periodDays,
+            savingRateBasisPoints: cf.effectiveSavingRateBps,
+            allowDynamicPolicyRate: true,
           })
         : null;
 

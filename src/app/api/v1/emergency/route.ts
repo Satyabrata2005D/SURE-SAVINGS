@@ -100,6 +100,7 @@ async function postEmergencyFundingInTx(
     amountPaise: bigint;
     description?: string;
     idempotencyKey: string;
+    isInitialFunding?: boolean;
   },
 ) {
   const books = await ensureUserLedgerBooks(tx, params.userId);
@@ -107,13 +108,17 @@ async function postEmergencyFundingInTx(
     `SELECT id FROM ledger_accounts WHERE ledger_book_id = $1 AND account_code = '1002-EMERGENCY-CUSTODY'`,
     [books.books.EMERGENCY_FUND],
   );
+  // Each deposit needs a globally unique source_reference under uq_journal_source while keeping the pocketId prefix for per-pocket rollups.
+  const sourceRef = params.isInitialFunding
+    ? params.pocketId
+    : `${params.pocketId}:${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
   const jrn = await postBalancedJournalInTx(tx, {
     ledgerBookId: books.books.EMERGENCY_FUND,
     bookType: "EMERGENCY_FUND",
     ownerUserId: params.userId,
     journalType: "EMERGENCY_RESERVE_ADD",
     sourceType: "EMERGENCY_POCKET",
-    sourceReference: params.pocketId,
+    sourceReference: sourceRef,
     idempotencyKey: params.idempotencyKey,
     description: params.description || `Added emergency reserve to ${params.pocketName}`,
     initiatedBy: params.userId,
@@ -210,7 +215,7 @@ export async function GET() {
                 JOIN ledger_accounts la ON la.id = lp.account_id
                 WHERE lje.owner_user_id = ep.user_id
                   AND lje.source_type = 'EMERGENCY_POCKET'
-                  AND lje.source_reference = ep.id::TEXT
+                  AND (lje.source_reference = ep.id::TEXT OR lje.source_reference LIKE ep.id::TEXT || ':%')
                   AND lje.status = 'POSTED'
                   AND la.account_code = '2002-EMERGENCY-RESERVE'
                   AND lp.side = 'CREDIT'
@@ -823,6 +828,7 @@ export async function POST(req: NextRequest) {
             amountPaise: fundPaise,
             description: `Initial emergency reserve allocated for ${pocket.pocket_name}`,
             idempotencyKey: `EMG-CREATE-${String(pocket.id)}`,
+            isInitialFunding: true,
           });
           return {
             ...pocket,

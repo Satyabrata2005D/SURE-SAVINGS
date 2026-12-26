@@ -316,7 +316,7 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
               </div>
             )}
 
-            <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6 lg:p-7">
+            <main id="main-content" className="min-w-0 flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-7 lg:pb-24">
               {customer && !customer.kycVerified && pathname !== "/app/settings" && (
                 <div
                   className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${

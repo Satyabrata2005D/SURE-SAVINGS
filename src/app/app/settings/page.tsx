@@ -85,6 +85,7 @@ interface ProfileState {
     rejection_reason?: string | null;
     verified_at?: string | null;
   };
+  securityActivity?: Array<{ id: string; action: string; resource_type: string; reason: string | null; occurred_at: string }>;
 }
 
 function compressPhoto(file: File): Promise<string> {
@@ -115,6 +116,7 @@ export default function SettingsAndKycPage() {
   const [profile, setProfile] = useState<ProfileState | null>(null);
   const [sessions, setSessions] = useState<Array<{ id: string; device_label: string | null; issued_at: string; current: boolean }>>([]);
   const [aaConsents, setAaConsents] = useState<Array<{ id: string; provider_consent_reference: string; status: string }>>([]);
+  const [kycCaseBanner, setKycCaseBanner] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
 
   // Editable REG-11 + Phone fields (Email ID remains permanently immutable)
@@ -170,6 +172,10 @@ export default function SettingsAndKycPage() {
 
   useEffect(() => {
     void loadAll();
+    if (typeof window !== "undefined") {
+      const caseParam = new URLSearchParams(window.location.search).get("case");
+      if (caseParam) setKycCaseBanner(caseParam);
+    }
   }, [loadAll]);
 
   async function saveProfileChanges(e: React.FormEvent) {
@@ -333,6 +339,12 @@ export default function SettingsAndKycPage() {
           Profile Settings, Language &amp; Tokenized KYC
         </h1>
       </div>
+
+      {kycCaseBanner && (
+        <div role="status" className="rounded-2xl border border-[#485735]/30 bg-[#ededd2]/60 px-4 py-3 text-xs text-[#292f21]">
+          Viewing tokenized KYC case reference: <strong className="font-mono">{kycCaseBanner}</strong>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -824,7 +836,30 @@ export default function SettingsAndKycPage() {
                 <Smartphone className="h-3.5 w-3.5 text-[#485735]" />
                 Active Sessions ({sessions.length})
               </p>
+              <div className="mt-2 space-y-1.5">
+                {sessions.slice(0, 5).map((s) => (
+                  <div key={s.id} className="flex items-center justify-between rounded-lg bg-[#f7f7f5] px-2.5 py-1.5 text-[11px]">
+                    <span>{s.device_label || "Web Session"}</span>
+                    <span className="font-mono text-[#686c68]">
+                      {s.current ? "Current" : new Date(s.issued_at).toLocaleDateString("en-IN")}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
+            {(profile?.securityActivity?.length ?? 0) > 0 && (
+              <div className="border-t border-black/10 pt-3">
+                <p className="font-medium text-[#1e1e1c]">Recent Security Activity</p>
+                <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                  {profile!.securityActivity!.slice(0, 8).map((ev) => (
+                    <div key={ev.id} className="flex items-center justify-between gap-2 rounded-lg bg-[#f8faf7] px-2.5 py-1.5 text-[10px]">
+                      <span className="font-mono text-[#292f21]">{ev.action}</span>
+                      <span className="text-[#686c68]">{new Date(ev.occurred_at).toLocaleString("en-IN")}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         </div>
       </div>
