@@ -537,6 +537,43 @@ export default function CustomerDashboardPage() {
         </div>
       )}
 
+      {/* Quick Feature Launchpad & Clearly-Labelled Demo Workspace Loader */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.08] bg-white px-4 py-3 text-xs shadow-sm">
+        <div className="flex flex-wrap gap-2">
+          <Link href="/app/earnings" className="rounded-full bg-[#f4fdf6] px-3 py-1.5 font-semibold text-[#292f21] hover:bg-[#e5f3df]">Daily Earnings</Link>
+          <Link href="/app/transactions" className="rounded-full bg-[#f4fdf6] px-3 py-1.5 font-semibold text-[#292f21] hover:bg-[#e5f3df]">Transactions</Link>
+          <Link href="/app/bills" className="rounded-full bg-[#f4fdf6] px-3 py-1.5 font-semibold text-[#292f21] hover:bg-[#e5f3df]">Bills &amp; EMIs</Link>
+          <Link href="/app/income-gap" className="rounded-full bg-[#f4fdf6] px-3 py-1.5 font-semibold text-[#292f21] hover:bg-[#e5f3df]">Income Gap</Link>
+          <Link href="/app/spending" className="rounded-full bg-[#fff7ed] px-3 py-1.5 font-semibold text-[#9a3412] hover:bg-[#ffedd5]">Spending &amp; Heatmap</Link>
+          <Link href="/app/subscriptions" className="rounded-full bg-[#ecfeff] px-3 py-1.5 font-semibold text-[#0e7490] hover:bg-[#cffafe]">Subscriptions</Link>
+          <Link href="/app/reports" className="rounded-full bg-[#f5f3ff] px-3 py-1.5 font-semibold text-[#4c1d95] hover:bg-[#ede9fe]">Monthly PDF</Link>
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await fetch("/api/v1/demo-fixture", { method: "POST" });
+              const j = await r.json();
+              setFeedback(j.success ? { kind: "ok", msg: j.data.label } : { kind: "err", msg: j.error?.message || "Failed to load demo data." });
+            }}
+            className="rounded-full border border-dashed border-[#485735]/50 bg-[#fafbf8] px-3 py-1.5 font-semibold text-[#292f21] hover:bg-[#ededd2]"
+          >
+            Load Sample Demo Data
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await fetch("/api/v1/demo-fixture", { method: "DELETE" });
+              const j = await r.json();
+              setFeedback(j.success ? { kind: "ok", msg: "Demo sample data cleared." } : { kind: "err", msg: "Could not clear demo data." });
+            }}
+            className="rounded-full border border-black/15 px-3 py-1.5 text-[#585c58] hover:bg-red-50 hover:text-red-700"
+          >
+            Clear Demo
+          </button>
+        </div>
+      </section>
+
       {completedGoals.length > 0 && (
         <section className="rounded-[24px] border border-[#485735]/35 bg-gradient-to-r from-[#eff7e8] via-white to-[#f4fdf6] p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">

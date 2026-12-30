@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
 import { RiveStatePulseBadge } from "@/components/motion/RiveStatePulseBadge";
+import { EmergencyShieldPanel } from "@/components/emergency/EmergencyShieldPanel";
 
 interface EmergencyPocket {
   id: string;
@@ -359,6 +360,9 @@ export default function EmergencyFundPage() {
         </div>
       )}
 
+      {/* #6 Smart Emergency Shield — Whole-days covered ring + editable 30-day essentials */}
+      <EmergencyShieldPanel refreshKey={activePockets.length} />
+
       {/* Top Balance Summary Bar */}
       <div className="ss-botanical-card ss-card-hover relative overflow-hidden rounded-[26px] p-6 text-white">
         <div
@@ -493,7 +497,7 @@ export default function EmergencyFundPage() {
                 Lock Time Period (Days) *
               </label>
               <div className="mb-2 flex flex-wrap gap-1.5">
-                {[7, 30, 90, 180, 365].map((d) => (
+                {[0, 7, 30, 90, 180, 365].map((d) => (
                   <button
                     key={d}
                     type="button"
@@ -504,25 +508,29 @@ export default function EmergencyFundPage() {
                         : "border border-black/15 bg-[#f7f7f5] text-[#292f21] hover:bg-[#eef4e7]"
                     }`}
                   >
-                    {d === 365 ? "1 Year (365d)" : `${d} days`}
+                    {d === 0 ? "Instant (No lock)" : d === 365 ? "1 Year (365d)" : `${d} days`}
                   </button>
                 ))}
               </div>
               <input
                 id="dep-days"
                 type="number"
-                min="1"
+                min="0"
                 max="3650"
                 required
                 value={lockDays}
                 onChange={(e) => setLockDays(e.target.value)}
-                placeholder="Number of days"
+                placeholder="Number of days (0 = instant)"
                 className="w-full rounded-xl border border-black/15 bg-[#fcfdfd] px-3 py-2 font-mono text-xs"
               />
               <p className="mt-1.5 flex items-center gap-1.5 rounded-lg bg-[#f4fdf6] px-3 py-1.5 text-[11px] text-[#292f21]">
                 <Lock className="h-3 w-3 text-[#485735]" />
                 <span>
-                  Locked until maturity date: <strong className="font-mono">{previewMaturityDate}</strong>
+                  {Number(lockDays) === 0 ? (
+                    <strong>Instant-access reserve — counted in Smart Emergency Shield &amp; Income Gap.</strong>
+                  ) : (
+                    <>Locked until maturity date: <strong className="font-mono">{previewMaturityDate}</strong></>
+                  )}
                 </span>
               </p>
             </div>

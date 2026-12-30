@@ -14,6 +14,7 @@ const CalendarEntrySchema = z.object({
   amountPaise: PaiseStringSchema,
   notes: z.string().max(240).optional(),
   correctionOfId: z.string().uuid().optional(),
+  confirmedDepositTransactionId: z.string().uuid().optional(),
 });
 
 const CalendarUpdateSchema = z.object({
@@ -259,8 +260,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       const ins = await tx.query<{ id: string }>(
         `INSERT INTO savings_calendar_entries (
-           user_id, goal_id, category_id, entry_date, amount_paise, entry_type, entry_status, correction_of, notes
-         ) VALUES ($1,$2,$3,$4,$5,'SELF_REPORTED','RECORDED',$6,$7)
+           user_id, goal_id, category_id, entry_date, amount_paise, entry_type, entry_status,
+           correction_of, notes, confirmed_deposit_transaction_id
+         ) VALUES ($1,$2,$3,$4,$5,'SELF_REPORTED','RECORDED',$6,$7,$8)
          RETURNING id`,
         [
           auth.customer.userId,
@@ -270,6 +272,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           input.amountPaise,
           input.correctionOfId ?? null,
           input.notes ?? null,
+          input.confirmedDepositTransactionId ?? null,
         ],
       );
       const entryId = ins.rows[0].id;

@@ -7,22 +7,30 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BadgeCheck,
   Bell,
+  CalendarClock,
   Clock,
+  FileText,
+  Flame,
   Globe,
   HeartPulse,
+  Hourglass,
   LayoutDashboard,
   LifeBuoy,
+  ListOrdered,
   LogOut,
   Menu,
   ReceiptText,
+  Repeat,
   Settings,
   ShieldAlert,
   Sparkles,
   Target,
   TrendingUp,
+  Wallet,
   X,
 } from "lucide-react";
 import { useLocale } from "@/components/providers/LocaleProvider";
+import { OfflineBanner } from "@/components/common/StateViews";
 import { LOCALE_LABELS, type SupportedLocale } from "@/i18n/messages";
 import { PortalAmbientRibbonFallback } from "@/components/three/PortalAmbientRibbonCanvas";
 import { BrandLogo } from "@/components/brand/BrandLogo";
@@ -107,13 +115,20 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
 
   const coreNavItems = [
     { href: "/app/dashboard", label: t.portalNav.dashboard, icon: LayoutDashboard },
-    { href: "/app/goals", label: t.portalNav.goals, icon: Target },
-    { href: "/app/emergency", label: t.portalNav.emergency, icon: HeartPulse },
+    { href: "/app/earnings", label: t.portalNav.earnings, icon: Wallet },
+    { href: "/app/transactions", label: t.portalNav.transactions, icon: ListOrdered },
     { href: "/app/receivables", label: t.portalNav.receivables, icon: ReceiptText },
+    { href: "/app/bills", label: t.portalNav.bills, icon: CalendarClock },
+    { href: "/app/emergency", label: t.portalNav.emergency, icon: HeartPulse },
+    { href: "/app/goals", label: t.portalNav.goals, icon: Target },
   ];
 
   const utilityNavItems = [
+    { href: "/app/spending", label: t.portalNav.spending, icon: Flame },
+    { href: "/app/income-gap", label: t.portalNav.incomeGap, icon: Hourglass },
+    { href: "/app/subscriptions", label: t.portalNav.subscriptions, icon: Repeat },
     { href: "/app/analytics", label: t.portalNav.analytics, icon: TrendingUp },
+    { href: "/app/reports", label: t.portalNav.reports, icon: FileText },
     { href: "/app/ai", label: t.portalNav.ai, icon: Sparkles },
     { href: "/app/notifications", label: t.portalNav.notifications, icon: Bell },
     { href: "/app/support", label: t.portalNav.support, icon: LifeBuoy },
@@ -317,6 +332,7 @@ export function CustomerPortalShell({ children }: { children: React.ReactNode })
             )}
 
             <main id="main-content" className="min-w-0 flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-7 lg:pb-24">
+              <OfflineBanner />
               {customer && !customer.kycVerified && pathname !== "/app/settings" && (
                 <div
                   className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${

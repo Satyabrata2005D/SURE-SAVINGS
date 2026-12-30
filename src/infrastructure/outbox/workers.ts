@@ -159,12 +159,23 @@ export async function runScheduledWorkersInTx(tx: DbExecutor): Promise<{
     const remainingDays = Math.max(0, Math.ceil((endMs - todayMs) / 86_400_000));
     const dyn = calculateDynamicTarget(target, eligible, remainingDays);
 
+    // Load latest persisted daily savings suggestion instead of hardcoding 0
+    const sugRes = await tx.query<{ suggested_daily_paise: string }>(
+      `SELECT suggested_daily_paise::TEXT
+       FROM daily_savings_suggestions
+       WHERE user_id = $1 AND suggestion_date <= $2
+       ORDER BY suggestion_date DESC, revision DESC
+       LIMIT 1`,
+      [g.user_id, istToday],
+    );
+    const affordableDailyStr = sugRes.rows[0]?.suggested_daily_paise ?? "0";
+
     await tx.query(
       `INSERT INTO calculation_snapshots (
          user_id, goal_id, business_date, calculation_version, target_paise,
          self_reported_paise, verified_paise, remaining_paise, remaining_days,
          required_daily_paise, affordable_daily_paise, feasibility
-       ) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,0,$10)
+       ) VALUES ($1,$2,$3,1,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (goal_id, business_date, calculation_version) DO NOTHING`,
       [
         g.user_id,
@@ -176,6 +187,7 @@ export async function runScheduledWorkersInTx(tx: DbExecutor): Promise<{
         dyn.remainingPaise.toString(),
         dyn.remainingDays,
         dyn.requiredDailyPaise.toString(),
+        affordableDailyStr,
         dyn.completed ? "COMPLETED" : dyn.deadlinePassed ? "DEADLINE_PASSED" : "ACTIVE",
       ],
     );

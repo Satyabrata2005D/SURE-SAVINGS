@@ -21,6 +21,7 @@ const ReceivableActionSchema = z.discriminatedUnion("action", [
     payerPhone: z.string().max(20).optional(),
     payerEmail: z.string().email().optional().or(z.literal("")),
     paymentPurpose: z.string().min(2).max(140),
+    clientGroupLabel: z.string().max(100).optional(),
     isMinorOrStudent: z.boolean().default(false),
     guardianName: z.string().max(120).optional(),
     guardianPhone: z.string().max(20).optional(),
@@ -28,6 +29,7 @@ const ReceivableActionSchema = z.discriminatedUnion("action", [
     frequency: z.enum(["ONE_TIME", "DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY", "CUSTOM"]),
     customIntervalDescription: z.string().max(120).optional(),
     startDate: IsoDateSchema,
+    expectedPaymentDate: IsoDateSchema.optional(),
     notes: z.string().max(300).optional(),
   }),
   z.object({
@@ -35,6 +37,13 @@ const ReceivableActionSchema = z.discriminatedUnion("action", [
     installmentId: z.string().uuid(),
     amountPaise: PositivePaiseStringSchema,
     paymentDate: IsoDateSchema,
+    externalReference: z.string().max(80).optional(),
+    earningEntryId: z.string().uuid().optional(),
+  }),
+  z.object({
+    action: z.literal("UPDATE_EXPECTED_DATE"),
+    installmentId: z.string().uuid(),
+    expectedPaymentDate: IsoDateSchema,
   }),
   z.object({
     action: z.literal("MARK_UNPAID"),
@@ -247,6 +256,8 @@ export async function GET(req: NextRequest) {
       period_start: string;
       period_end: string;
       due_date: string;
+      expected_payment_date: string | null;
+      client_group_label: string | null;
       opening_outstanding_paise: string;
       scheduled_amount_paise: string;
       amount_paid_cache_paise: string;
@@ -256,6 +267,7 @@ export async function GET(req: NextRequest) {
       status: string;
     }>(
       `SELECT ri.id, ri.receivable_account_id, ri.period_start::TEXT, ri.period_end::TEXT, ri.due_date::TEXT,
+              ri.expected_payment_date::TEXT, ri.client_group_label,
               ri.opening_outstanding_paise::TEXT, ri.scheduled_amount_paise::TEXT,
               ri.amount_paid_cache_paise::TEXT, ri.approved_adjustment_cache_paise::TEXT,
               ri.total_due_paise::TEXT, ri.outstanding_amount_paise::TEXT, ri.status::TEXT
@@ -297,10 +309,28 @@ export async function GET(req: NextRequest) {
       paymentsByInst.set(p.installment_id, arr);
     }
 
-    const instByAcc = new Map<string, Array<(typeof installments.rows)[number] & { payments: Array<{ amountPaise: string; paymentDate: string }> }>>();
+    const istTodayForFlags = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const weekAheadIso = new Date(new Date(`${istTodayForFlags}T00:00:00Z`).getTime() + 7 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+    const instByAcc = new Map<
+      string,
+      Array<
+        (typeof installments.rows)[number] & {
+          isOverdue: boolean;
+          isPartiallyPaid: boolean;
+          payments: Array<{ amountPaise: string; paymentDate: string }>;
+        }
+      >
+    >();
     for (const inst of installments.rows) {
+      const outPaise = BigInt(inst.outstanding_amount_paise || "0");
+      const paidPaise = BigInt(inst.amount_paid_cache_paise || "0");
+      const isOverdue = outPaise > 0n && inst.due_date < istTodayForFlags;
+      const isPartiallyPaid = outPaise > 0n && paidPaise > 0n;
       const list = instByAcc.get(inst.receivable_account_id) ?? [];
-      list.push({ ...inst, payments: paymentsByInst.get(inst.id) ?? [] });
+      list.push({ ...inst, isOverdue, isPartiallyPaid, payments: paymentsByInst.get(inst.id) ?? [] });
       instByAcc.set(inst.receivable_account_id, list);
     }
 
@@ -349,6 +379,18 @@ export async function GET(req: NextRequest) {
       (s, r) => s + BigInt(r.latestInstallment?.outstanding_amount_paise ?? "0"),
       0n,
     );
+    const totalOverduePaise = activeRows.reduce((s, r) => {
+      const inst = r.latestInstallment;
+      return inst?.isOverdue ? s + BigInt(inst.outstanding_amount_paise || "0") : s;
+    }, 0n);
+    const expectedThisWeekPaise = activeRows.reduce((s, r) => {
+      const inst = r.latestInstallment;
+      if (!inst || BigInt(inst.outstanding_amount_paise || "0") <= 0n) return s;
+      const exp = inst.expected_payment_date || inst.due_date;
+      return exp >= istTodayForFlags && exp <= weekAheadIso
+        ? s + BigInt(inst.outstanding_amount_paise || "0")
+        : s;
+    }, 0n);
 
     return {
       summary: {
@@ -362,6 +404,8 @@ export async function GET(req: NextRequest) {
         totalDuePaise: totalDuePaise.toString(),
         totalPaidPaise: totalPaidPaise.toString(),
         totalOutstandingPaise: totalOutstandingPaise.toString(),
+        totalOverduePaise: totalOverduePaise.toString(),
+        expectedThisWeekPaise: expectedThisWeekPaise.toString(),
       },
       receivables: enriched,
       reminders: reminders.rows,
@@ -419,9 +463,16 @@ export async function POST(req: NextRequest) {
         const inst = await tx.query<{ id: string }>(
           `INSERT INTO receivable_installments (
              receivable_account_id, schedule_id, period_start, period_end, due_date,
-             opening_outstanding_paise, scheduled_amount_paise, status
-           ) VALUES ($1,$2,$3,$3,$3,0,$4,'DUE') RETURNING id`,
-          [accId, sch.rows[0].id, input.startDate, input.expectedAmountPaise],
+             expected_payment_date, client_group_label, opening_outstanding_paise, scheduled_amount_paise, status
+           ) VALUES ($1,$2,$3,$3,$3,$4,$5,0,$6,'DUE') RETURNING id`,
+          [
+            accId,
+            sch.rows[0].id,
+            input.startDate,
+            input.expectedPaymentDate ?? input.startDate,
+            input.clientGroupLabel?.trim() || input.payerName.trim(),
+            input.expectedAmountPaise,
+          ],
         );
         return {
           id: accId,
@@ -430,6 +481,23 @@ export async function POST(req: NextRequest) {
         };
       });
       return apiSuccess(created, 201);
+    }
+
+    if (input.action === "UPDATE_EXPECTED_DATE") {
+      // Updates expected payment date WITHOUT mutating the contractual due_date (#16)!
+      const upd = await withUserContext(auth.customer.userId, async (tx) => {
+        const res = await tx.query<{ id: string; due_date: string; expected_payment_date: string }>(
+          `UPDATE receivable_installments ri
+           SET expected_payment_date = $2
+           FROM receivable_accounts ra
+           WHERE ri.id = $1 AND ra.id = ri.receivable_account_id AND ra.user_id = $3
+           RETURNING ri.id, ri.due_date::TEXT, ri.expected_payment_date::TEXT`,
+          [input.installmentId, input.expectedPaymentDate, auth.customer.userId],
+        );
+        return res.rows[0] ?? null;
+      });
+      if (!upd) return apiError("RESOURCE_NOT_FOUND", "Installment not found.");
+      return apiSuccess(upd);
     }
 
     if (input.action === "RECORD_PAYMENT") {
@@ -445,13 +513,14 @@ export async function POST(req: NextRequest) {
           approved_adjustment_cache_paise: string;
           receivable_code: string;
           payer_name: string;
+          payment_purpose: string;
           frequency: string | null;
           expected_amount_paise: string | null;
         }>(
           `SELECT ri.id, ri.receivable_account_id, ri.schedule_id, ri.due_date::TEXT,
                   ri.opening_outstanding_paise::TEXT, ri.scheduled_amount_paise::TEXT,
                   ri.amount_paid_cache_paise::TEXT, ri.approved_adjustment_cache_paise::TEXT,
-                  ra.receivable_code, ra.payer_name,
+                  ra.receivable_code, ra.payer_name, ra.payment_purpose,
                   rs.frequency::TEXT, rs.expected_amount_paise::TEXT
            FROM receivable_installments ri
            JOIN receivable_accounts ra ON ra.id = ri.receivable_account_id
@@ -461,6 +530,15 @@ export async function POST(req: NextRequest) {
         );
         if (rowRes.rows.length === 0) return { notFound: true as const };
         const inst = rowRes.rows[0];
+
+        if (input.externalReference?.trim()) {
+          const dupRef = await tx.query(
+            `SELECT id FROM receivable_payments WHERE installment_id = $1 AND external_ref_user = $2`,
+            [inst.id, input.externalReference.trim()],
+          );
+          if (dupRef.rows.length > 0) return { duplicateRef: true as const };
+        }
+
         const newPaid = BigInt(inst.amount_paid_cache_paise) + BigInt(input.amountPaise);
         const istToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
@@ -474,17 +552,55 @@ export async function POST(req: NextRequest) {
           { isPastDueDate: inst.due_date < istToday },
         );
 
-        await tx.query(
-          `INSERT INTO receivable_payments (installment_id, amount_paise, payment_date, source, confirmed_by)
-           VALUES ($1,$2,$3,'USER_CONFIRMED',$4)`,
-          [inst.id, input.amountPaise, input.paymentDate, auth.customer.userId],
+        const payIns = await tx.query<{ id: string }>(
+          `INSERT INTO receivable_payments (
+             installment_id, amount_paise, payment_date, source, confirmed_by, external_ref_user, earning_entry_id
+           ) VALUES ($1,$2,$3,'USER_CONFIRMED',$4,$5,$6)
+           RETURNING id`,
+          [
+            inst.id,
+            input.amountPaise,
+            input.paymentDate,
+            auth.customer.userId,
+            input.externalReference?.trim() || null,
+            input.earningEntryId ?? null,
+          ],
         );
+        const paymentId = payIns.rows[0].id;
+
+        // Single shared transaction entry linked via receivable_payment_id (never double-counted!)
+        const txIns = await tx.query<{ id: string }>(
+          `INSERT INTO transactions (
+             user_id, local_date, transaction_type, amount_paise, category, merchant_raw,
+             merchant_normalized, account_label, status, external_reference,
+             receivable_payment_id, earning_entry_id, notes
+           ) VALUES ($1,$2,'INCOME_RECEIPT',$3,'Client Payments',$4,lower($4),'Primary Bank','POSTED',$5,$6,$7,$8)
+           RETURNING id`,
+          [
+            auth.customer.userId,
+            input.paymentDate,
+            input.amountPaise,
+            inst.payer_name,
+            input.externalReference?.trim() || null,
+            paymentId,
+            input.earningEntryId ?? null,
+            `Invoice ${inst.receivable_code}: ${inst.payment_purpose}`,
+          ],
+        );
+        await tx.query(`UPDATE receivable_payments SET linked_transaction_id = $2 WHERE id = $1`, [
+          paymentId,
+          txIns.rows[0].id,
+        ]);
+
         await tx.query(
           `UPDATE receivable_installments
            SET amount_paid_cache_paise = $2, status = $3
            WHERE id = $1`,
           [inst.id, newPaid.toString(), calc.status],
         );
+        await tx.query(`UPDATE user_profiles SET last_balance_updated_at = now() WHERE user_id = $1`, [
+          auth.customer.userId,
+        ]);
 
         let nextInstallment = null;
         let oneTimeCompleted = false;
@@ -526,6 +642,7 @@ export async function POST(req: NextRequest) {
         };
       });
       if ("notFound" in res) return apiError("RESOURCE_NOT_FOUND", "Installment not found.");
+      if ("duplicateRef" in res) return apiError("IDEMPOTENCY_CONFLICT", "Duplicate payment reference for this invoice.");
       return apiSuccess(res.data);
     }
 
@@ -602,12 +719,13 @@ export async function POST(req: NextRequest) {
               : `SURE SAVINGS Notice: ${r.payment_purpose} payment of ₹${outstandingRupees} is pending.`;
           const msgRef = `UNPAID-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
+          // Q2: Store as DRAFT for explicit user review before sending (never auto-dispatch messages!)
           const logRes = await tx.query<Record<string, unknown>>(
             `INSERT INTO reminder_logs (
                receivable_account_id, installment_id, reminder_channel, recipient_name,
-               recipient_reference_masked, recipient_type, message_preview, preview_approved_at,
-               delivery_status, provider_message_reference, sent_at
-             ) VALUES ($1,$2,'SMS',$3,$4,$5,$6,now(),'SENT',$7,now())
+               recipient_reference_masked, recipient_type, message_preview,
+               delivery_status, provider_message_reference
+             ) VALUES ($1,$2,'SMS',$3,$4,$5,$6,'DRAFT',$7)
              RETURNING id, recipient_type, recipient_name, recipient_reference_masked, message_preview, delivery_status, sent_at::TEXT`,
             [r.receivable_account_id, input.installmentId, targetName, masked, recipientType, smsText, msgRef],
           );
@@ -671,6 +789,7 @@ export async function POST(req: NextRequest) {
         return { data: { outstandingPaise: calc.outstandingPaise.toString(), status: calc.status } };
       });
       if ("notFound" in res) return apiError("RESOURCE_NOT_FOUND", "Installment not found.");
+      if ("duplicateRef" in res) return apiError("IDEMPOTENCY_CONFLICT", "Duplicate payment reference for this invoice.");
       return apiSuccess(res.data);
     }
 

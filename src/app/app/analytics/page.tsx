@@ -18,6 +18,7 @@ import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money"
 import { SignalBandChart } from "@/components/charts/SignalBandChart";
 import { RiveStatePulseBadge } from "@/components/motion/RiveStatePulseBadge";
 import { PlanningInsightsPanel } from "@/components/planning/PlanningInsightsPanel";
+import { ScenarioSimulatorPanel } from "@/components/simulator/ScenarioSimulatorPanel";
 
 const PortalHeroHabitat3D = dynamic(
   () => import("@/components/three/PortalHeroHabitat3D").then((m) => m.PortalHeroHabitat3D),
@@ -544,6 +545,9 @@ export default function AnalyticsAndWhatIfPage() {
           )}
         </section>
       </div>
+
+      {/* #4 4-Scenario What-If Financial Simulator (day-by-day cloned workspace) */}
+      <ScenarioSimulatorPanel />
 
       {/* Upgraded Planning Insights: Windowed Cashflow, Safe Income, Emergency Runway, Portfolio Allocator, Sinking Fund & UPI Link */}
       <PlanningInsightsPanel />

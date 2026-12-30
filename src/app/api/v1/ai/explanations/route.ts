@@ -8,6 +8,8 @@ import { computeAndSnapshotSixBalances } from "@/infrastructure/ledger/ledgerSer
 import { calculateDynamicTarget } from "@/domain/goals/engine";
 import { evaluateAffordability } from "@/domain/affordability/engine";
 import { generateSafeFinancialExplanation } from "@/integrations/gemini";
+import { explainSuggestionChange, type AdvisorSnapshot } from "@/domain/advisor/engine";
+import { computeAndPersistDailySuggestion, serializeJsonSafe } from "@/infrastructure/finance/unifiedCashflowService";
 
 const AskSchema = z.object({
   question: z.string().min(2).max(600),
@@ -18,18 +20,75 @@ export async function GET() {
   const auth = await requireCustomer();
   if (!auth.ok) return auth.response;
 
-  const logs = await withUserContext(auth.customer.userId, async (tx) => {
-    const res = await tx.query<Record<string, unknown>>(
-      `SELECT id, provider_name, model_identifier, provenance_summary, output_validation_status, created_at::TEXT
-       FROM ai_interaction_logs
-       WHERE user_id = $1
-       ORDER BY created_at DESC LIMIT 20`,
-      [auth.customer.userId],
-    );
-    return res.rows;
+  const data = await withUserContext(auth.customer.userId, async (tx) => {
+    await computeAndPersistDailySuggestion(tx, auth.customer.userId, { persist: true });
+
+    const [logsRes, sugRes] = await Promise.all([
+      tx.query<Record<string, unknown>>(
+        `SELECT id, provider_name, model_identifier, provenance_summary, output_validation_status, created_at::TEXT
+         FROM ai_interaction_logs
+         WHERE user_id = $1
+         ORDER BY created_at DESC LIMIT 20`,
+        [auth.customer.userId],
+      ),
+      tx.query<{
+        suggestion_date: string;
+        revision: number;
+        planning_period_days: number;
+        days_remaining_incl_today: number;
+        available_cash_paise: string;
+        protected_essentials_paise: string;
+        unpaid_commitments_paise: string;
+        buffer_paise: string;
+        unallocated_remainder_paise: string;
+        suggested_daily_paise: string;
+        inputs_json: { obligations?: Array<{ id: string; label: string; amountPaise: string; dueDate: string }> };
+      }>(
+        `SELECT suggestion_date::TEXT, revision, planning_period_days, days_remaining_incl_today,
+                available_cash_paise::TEXT, protected_essentials_paise::TEXT,
+                unpaid_commitments_paise::TEXT, buffer_paise::TEXT,
+                unallocated_remainder_paise::TEXT, suggested_daily_paise::TEXT, inputs_json
+         FROM daily_savings_suggestions
+         WHERE user_id = $1
+         ORDER BY suggestion_date DESC, revision DESC
+         LIMIT 2`,
+        [auth.customer.userId],
+      ),
+    ]);
+
+    const toSnap = (r: (typeof sugRes.rows)[number]): AdvisorSnapshot => ({
+      suggestionDate: r.suggestion_date,
+      planningPeriodDays: r.planning_period_days,
+      daysRemainingInclToday: r.days_remaining_incl_today,
+      availableCashPaise: BigInt(r.available_cash_paise),
+      protectedEssentialsPaise: BigInt(r.protected_essentials_paise),
+      unpaidCommitmentsPaise: BigInt(r.unpaid_commitments_paise),
+      bufferPaise: BigInt(r.buffer_paise),
+      freeCashPaise: BigInt(r.unallocated_remainder_paise),
+      suggestedDailyPaise: BigInt(r.suggested_daily_paise),
+      obligations: (r.inputs_json?.obligations ?? []).map((o) => ({
+        id: o.id,
+        label: o.label,
+        amountPaise: BigInt(o.amountPaise),
+        dueDate: o.dueDate,
+      })),
+    });
+
+    const latestDiff =
+      sugRes.rows.length > 0
+        ? explainSuggestionChange({
+            current: toSnap(sugRes.rows[0]),
+            previous: sugRes.rows[1] ? toSnap(sugRes.rows[1]) : null,
+          })
+        : null;
+
+    return serializeJsonSafe({
+      interactions: logsRes.rows,
+      suggestionComparison: latestDiff,
+    });
   });
 
-  return apiSuccess({ interactions: logs });
+  return apiSuccess(data);
 }
 
 export async function POST(req: NextRequest) {
@@ -102,16 +161,70 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      const sugRes = await tx.query<{
+        suggestion_date: string;
+        planning_period_days: number;
+        days_remaining_incl_today: number;
+        available_cash_paise: string;
+        protected_essentials_paise: string;
+        unpaid_commitments_paise: string;
+        buffer_paise: string;
+        unallocated_remainder_paise: string;
+        suggested_daily_paise: string;
+        inputs_json: { obligations?: Array<{ id: string; label: string; amountPaise: string; dueDate: string }> };
+      }>(
+        `SELECT suggestion_date::TEXT, planning_period_days, days_remaining_incl_today,
+                available_cash_paise::TEXT, protected_essentials_paise::TEXT,
+                unpaid_commitments_paise::TEXT, buffer_paise::TEXT,
+                unallocated_remainder_paise::TEXT, suggested_daily_paise::TEXT, inputs_json
+         FROM daily_savings_suggestions
+         WHERE user_id = $1
+         ORDER BY suggestion_date DESC, revision DESC
+         LIMIT 2`,
+        [auth.customer.userId],
+      );
+      const toSnap = (r: (typeof sugRes.rows)[number]): AdvisorSnapshot => ({
+        suggestionDate: r.suggestion_date,
+        planningPeriodDays: r.planning_period_days,
+        daysRemainingInclToday: r.days_remaining_incl_today,
+        availableCashPaise: BigInt(r.available_cash_paise),
+        protectedEssentialsPaise: BigInt(r.protected_essentials_paise),
+        unpaidCommitmentsPaise: BigInt(r.unpaid_commitments_paise),
+        bufferPaise: BigInt(r.buffer_paise),
+        freeCashPaise: BigInt(r.unallocated_remainder_paise),
+        suggestedDailyPaise: BigInt(r.suggested_daily_paise),
+        obligations: (r.inputs_json?.obligations ?? []).map((o) => ({
+          id: o.id,
+          label: o.label,
+          amountPaise: BigInt(o.amountPaise),
+          dueDate: o.dueDate,
+        })),
+      });
+      const suggestionComparison =
+        sugRes.rows.length > 0
+          ? explainSuggestionChange({
+              current: toSnap(sugRes.rows[0]),
+              previous: sugRes.rows[1] ? toSnap(sugRes.rows[1]) : null,
+            })
+          : null;
+
       return {
         customerCode: auth.customer.customerCode,
         language,
         sixBalances,
         activeGoals,
         receivablesOutstandingPaise: recRes.rows[0]?.total ?? "0",
+        suggestionComparison,
       };
     });
 
-    const aiRes = await generateSafeFinancialExplanation({ question: input.question, context });
+    const aiRes = await generateSafeFinancialExplanation({ question: input.question, context: {
+      customerCode: context.customerCode,
+      language: context.language,
+      sixBalances: context.sixBalances,
+      activeGoals: context.activeGoals,
+      receivablesOutstandingPaise: context.receivablesOutstandingPaise,
+    } });
 
     await withUserContext(auth.customer.userId, async (tx) => {
       await tx.query(
@@ -131,7 +244,12 @@ export async function POST(req: NextRequest) {
       );
     });
 
-    return apiSuccess(aiRes);
+    return apiSuccess(
+      serializeJsonSafe({
+        ...aiRes,
+        suggestionComparison: context.suggestionComparison,
+      }),
+    );
   } catch (err) {
     return handleRouteError(err);
   }

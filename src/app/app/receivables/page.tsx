@@ -29,6 +29,10 @@ interface InstallmentRow {
   id: string;
   receivable_account_id: string;
   due_date: string;
+  expected_payment_date?: string | null;
+  client_group_label?: string | null;
+  isOverdue?: boolean;
+  isPartiallyPaid?: boolean;
   opening_outstanding_paise: string;
   scheduled_amount_paise: string;
   total_due_paise: string;
@@ -111,6 +115,8 @@ export default function ReceivablesPage() {
     totalDuePaise: "0",
     totalPaidPaise: "0",
     totalOutstandingPaise: "0",
+    totalOverduePaise: "0",
+    expectedThisWeekPaise: "0",
   });
   const [receivables, setReceivables] = useState<ReceivableAccountRow[]>([]);
   const [reminders, setReminders] = useState<ReminderRow[]>([]);
@@ -478,7 +484,7 @@ export default function ReceivablesPage() {
       </div>
 
       {/* Month-End Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
           <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Active Payers / IDs</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#1e1e1c]">{summary.activePayersCount}</p>
@@ -490,11 +496,19 @@ export default function ReceivablesPage() {
           </p>
         </div>
         <div className="rounded-2xl border border-[#b43c3c]/20 bg-[#fdf7f7] p-4 shadow-sm">
-          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#8b2828]">Active Due / Unpaid</p>
-          <p className="mt-1 font-mono text-2xl font-semibold text-[#8b2828]">{summary.unpaidCount}</p>
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#8b2828]">Overdue Amount</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-[#8b2828]">
+            {formatInrPaise(summary.totalOverduePaise ?? "0")}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-amber-300/60 bg-amber-50 p-4 shadow-sm">
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-amber-900">Expected This Week</p>
+          <p className="mt-1 font-mono text-2xl font-semibold text-amber-950">
+            {formatInrPaise(summary.expectedThisWeekPaise ?? "0")}
+          </p>
         </div>
         <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm">
-          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Current Cycle Outstanding</p>
+          <p className="text-[10.5px] uppercase tracking-[0.1em] text-[#585c58]">Total Outstanding</p>
           <p className="mt-1 font-mono text-2xl font-semibold text-[#1e1e1c]">
             {formatInrPaise(summary.totalOutstandingPaise)}
           </p>
@@ -951,8 +965,56 @@ export default function ReceivablesPage() {
                           <div className="space-y-0.5">
                             <div className="inline-flex items-center gap-1 font-medium text-[#1e1e1c]">
                               <CalendarClock className="h-3 w-3 text-[#485735]" />
-                              <span>{li?.due_date ?? row.upcomingDueDate ?? "-"}</span>
+                              <span>Due: {li?.due_date ?? row.upcomingDueDate ?? "-"}</span>
                             </div>
+                            {li?.expected_payment_date && li.expected_payment_date !== li.due_date && (
+                              <div className="text-[10px] font-semibold text-amber-800">
+                                Expected: {li.expected_payment_date}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {li?.isOverdue && (
+                                <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-red-800">
+                                  Overdue
+                                </span>
+                              )}
+                              {li?.isPartiallyPaid && (
+                                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900">
+                                  Part-paid
+                                </span>
+                              )}
+                            </div>
+                            {li && BigInt(li.outstanding_amount_paise || "0") > 0n && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const nextDate = window.prompt(
+                                    `Update expected payment date for ${row.payer_name} (YYYY-MM-DD; contractual due date ${li.due_date} stays unchanged):`,
+                                    li.expected_payment_date || li.due_date,
+                                  );
+                                  if (!nextDate || !/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
+                                  const r = await fetch("/api/v1/receivables", {
+                                    method: "POST",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({
+                                      action: "UPDATE_EXPECTED_DATE",
+                                      installmentId: li.id,
+                                      expectedPaymentDate: nextDate,
+                                    }),
+                                  });
+                                  if ((await r.json()).success) {
+                                    setFeedback({
+                                      kind: "ok",
+                                      msg: `Expected receipt moved to ${nextDate}. Contractual due date (${li.due_date}) unchanged.`,
+                                    });
+                                    await loadData();
+                                  }
+                                }}
+                                className="text-[10px] font-medium text-[#485735] underline"
+                              >
+                                Update expected date
+                              </button>
+                            )}
                             {windowLabel && (
                               <div className="text-[10px] font-medium text-[#485735]">{windowLabel}</div>
                             )}

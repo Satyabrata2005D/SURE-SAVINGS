@@ -33,7 +33,7 @@ const EmergencyActionSchema = z.discriminatedUnion("action", [
     action: z.literal("DEPOSIT_LOCKED"),
     pocketName: z.string().min(2).max(100),
     amountPaise: PositivePaiseStringSchema,
-    lockPeriodDays: z.number().int().min(1).max(3650),
+    lockPeriodDays: z.number().int().min(0).max(3650),
     description: z.string().max(240).optional(),
   }),
   z.object({
@@ -334,17 +334,17 @@ export async function POST(req: NextRequest) {
     const input = EmergencyActionSchema.parse(await req.json());
     const istToday = getIstToday();
 
-    // 1. DEPOSIT SYSTEM: Create locked deposit with Purpose + Amount + Time Period
+    // 1. DEPOSIT SYSTEM: Create locked (or instant-access if 0 days) emergency deposit
     if (input.action === "DEPOSIT_LOCKED") {
       const amount = BigInt(input.amountPaise);
-      const maturityDate = addDaysIso(istToday, input.lockPeriodDays);
+      const maturityDate = input.lockPeriodDays > 0 ? addDaysIso(istToday, input.lockPeriodDays) : null;
 
       const outcome = await withUserContext(auth.customer.userId, async (tx) => {
         const res = await tx.query<Record<string, unknown>>(
           `INSERT INTO emergency_pockets (
              user_id, pocket_name, target_amount_paise, contribution_frequency,
              description, lock_period_days, maturity_date, locked_at, withdrawn_amount_paise
-           ) VALUES ($1,$2,$3,'IRREGULAR',$4,$5,$6,now(),0)
+           ) VALUES ($1,$2,$3,'IRREGULAR',$4,$5,$6,$7,0)
            RETURNING id, pocket_name, target_amount_paise::TEXT, lock_period_days, maturity_date::TEXT, description`,
           [
             auth.customer.userId,
@@ -353,6 +353,7 @@ export async function POST(req: NextRequest) {
             input.description?.trim() || null,
             input.lockPeriodDays,
             maturityDate,
+            input.lockPeriodDays > 0 ? new Date().toISOString() : null,
           ],
         );
         const pocket = res.rows[0];
@@ -361,7 +362,10 @@ export async function POST(req: NextRequest) {
           pocketId: String(pocket.id),
           pocketName: String(pocket.pocket_name),
           amountPaise: amount,
-          description: `Locked deposit for ${pocket.pocket_name} (${input.lockPeriodDays}d, matures ${maturityDate})`,
+          description:
+            input.lockPeriodDays > 0
+              ? `Locked deposit for ${pocket.pocket_name} (${input.lockPeriodDays}d, matures ${maturityDate})`
+              : `Instant-access emergency reserve for ${pocket.pocket_name}`,
           idempotencyKey: `EMG-LOCK-${String(pocket.id)}`,
         });
 

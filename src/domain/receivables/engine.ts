@@ -29,11 +29,15 @@ export interface ReceivableBalanceResult {
   outstandingPaise: MoneyPaise;
   paidPaise: MoneyPaise;
   status: ReceivableStatus;
+  isOverdue: boolean;
+  isPartiallyPaid: boolean;
 }
 
 /**
  * Section 4.4 / Engine 3:
  * Outstanding = O + D - P - A.
+ * Also returns simultaneous `isOverdue` and `isPartiallyPaid` flags (#16) so
+ * past-due part-paid invoices display both indicators without hiding either.
  */
 export function calculateOutstanding(
   input: ReceivableBalanceInput,
@@ -52,6 +56,9 @@ export function calculateOutstanding(
   const outstandingPaise =
     totalDuePaise - input.paymentReceivedPaise - input.approvedAdjustmentPaise;
 
+  const isOverdue = outstandingPaise > 0n && Boolean(options?.isPastDueDate);
+  const isPartiallyPaid = outstandingPaise > 0n && input.paymentReceivedPaise > 0n;
+
   let status: ReceivableStatus;
   if (outstandingPaise === 0n) {
     status = "PAID";
@@ -68,6 +75,8 @@ export function calculateOutstanding(
     outstandingPaise,
     paidPaise: input.paymentReceivedPaise,
     status,
+    isOverdue,
+    isPartiallyPaid,
   };
 }
 

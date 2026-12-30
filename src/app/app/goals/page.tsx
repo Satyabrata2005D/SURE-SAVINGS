@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Download, Plus } from "lucide-react";
 import { formatInrPaise, parseDecimalRupeesToPaise } from "@/domain/money/money";
+import { PrioritizerAndStreakPanels } from "@/components/goals/PrioritizerAndStreakPanels";
 
 interface GoalItem {
   id: string;
@@ -101,6 +102,9 @@ export default function GoalsListPage() {
           Examples for inspiration only (not auto-created): monthly household rent, family clinic fund, bike upkeep, or tool purchase.
         </p>
       </div>
+
+      {/* #7 Intelligent Goal Prioritization & #10 Flexible Savings Streak */}
+      <PrioritizerAndStreakPanels />
 
       <section className="rounded-[26px] border border-black/[0.08] bg-white p-5 shadow-sm sm:p-6">
         <h2 className="flex items-center gap-2 text-base font-medium text-[#1e1e1c]">

@@ -44,6 +44,13 @@ export interface LocaleCatalog {
   };
   portalNav: {
     dashboard: string;
+    earnings: string;
+    transactions: string;
+    bills: string;
+    spending: string;
+    incomeGap: string;
+    subscriptions: string;
+    reports: string;
     goals: string;
     emergency: string;
     receivables: string;
@@ -111,11 +118,18 @@ export const MESSAGES: Record<SupportedLocale, LocaleCatalog> = {
     },
     portalNav: {
       dashboard: "Overview",
+      earnings: "Daily Earnings",
+      transactions: "Transactions",
+      bills: "Bills & EMIs",
+      spending: "Spending & Heatmap",
+      incomeGap: "Income Gap",
+      subscriptions: "Subscriptions",
+      reports: "Monthly Report",
       goals: "Goals & Calendar",
-      emergency: "Emergency Fund",
-      receivables: "Money to Collect",
+      emergency: "Emergency Shield",
+      receivables: "Client Payments",
       analytics: "Analytics & What-If",
-      ai: "Read-Only Gemini",
+      ai: "AI Advisor",
       notifications: "Notifications",
       support: "Support",
       settings: "Settings & KYC",
@@ -177,11 +191,18 @@ export const MESSAGES: Record<SupportedLocale, LocaleCatalog> = {
     },
     portalNav: {
       dashboard: "ড্যাশবোর্ড",
+      earnings: "দৈনিক আয়",
+      transactions: "লেনদেন",
+      bills: "বিল ও ইএমআই",
+      spending: "খরচ ও হিটম্যাপ",
+      incomeGap: "আয়-বিরতি",
+      subscriptions: "সাবস্ক্রিপশন",
+      reports: "মাসিক রিপোর্ট",
       goals: "লক্ষ্য ও ক্যালেন্ডার",
       emergency: "জরুরি তহবিল",
       receivables: "পাওনা টাকা (Collect)",
       analytics: "বিশ্লেষণ ও হোয়াট-ইফ",
-      ai: "রিড-অনলি জেমিনি",
+      ai: "AI উপদেষ্টা",
       notifications: "বিজ্ঞপ্তি",
       support: "সহায়তা",
       settings: "সেটিংস ও KYC",
@@ -243,11 +264,18 @@ export const MESSAGES: Record<SupportedLocale, LocaleCatalog> = {
     },
     portalNav: {
       dashboard: "डैशबोर्ड",
+      earnings: "दैनिक आय",
+      transactions: "लेन-देन",
+      bills: "बिल व ईएमआई",
+      spending: "खर्च व हीटमैप",
+      incomeGap: "आय अंतराल",
+      subscriptions: "सब्सक्रिप्शन",
+      reports: "मासिक रिपोर्ट",
       goals: "लक्ष्य व कैलेंडर",
       emergency: "आपातकालीन फंड",
       receivables: "मिलने वाला पैसा",
       analytics: "विश्लेषण व व्हाट-इफ",
-      ai: "रीड-ओनली जेमिनी",
+      ai: "AI सलाहकार",
       notifications: "सूचनाएँ",
       support: "सहायता",
       settings: "सेटिंग्स व KYC",
