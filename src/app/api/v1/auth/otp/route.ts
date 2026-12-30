@@ -48,16 +48,22 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // Legacy pre-registration fake phone OTP shortcut disabled: require Email OTP + Firebase Phone Auth
+    // Legacy pre-registration fake phone OTP shortcut disabled: require Email OTP verification
     if (body?.action === "SEND_REGISTER_OTP" || body?.action === "VERIFY_REGISTER_OTP") {
       return apiError(
         "INVALID_REQUEST",
-        "Registration verification requires 6-digit Email OTP (/api/v1/auth/email-otp/send & /verify) and Firebase Phone OTP verified via /api/v1/auth/phone-otp/verify.",
+        "Registration verification requires 6-digit Email OTP (/api/v1/auth/email-otp/send & /verify). SMS OTP is not enabled until a live SMS provider is configured.",
       );
     }
 
     // REG-10: Returning customer phone OTP login
     if (body?.action === "SEND_LOGIN_OTP") {
+      if (process.env.SURE_SAVINGS_ENV === "PRODUCTION") {
+        return apiError(
+          "PROVIDER_UNAVAILABLE",
+          "SMS OTP delivery is not configured in production yet. Sign in using your Phone / Email + Password.",
+        );
+      }
       const input = SendLoginOtpSchema.parse(body);
       const phoneE164 = normalizePhoneE164(input.phone);
       const userRow = await withSystemContext(async (tx) => {
@@ -155,6 +161,13 @@ export async function POST(req: NextRequest) {
     const input = SendOtpSchema.parse(body);
     const auth = await requireCustomer();
     if (!auth.ok) return auth.response;
+
+    if (process.env.SURE_SAVINGS_ENV === "PRODUCTION") {
+      return apiError(
+        "PROVIDER_UNAVAILABLE",
+        "SMS OTP delivery is not configured in production yet. Connect a live SMS provider (Twilio, MSG91, or Firebase Phone Auth) to enable SMS verification.",
+      );
+    }
 
     const issued = await withSystemContext((tx) =>
       issuePurposeBoundOtp(tx, {

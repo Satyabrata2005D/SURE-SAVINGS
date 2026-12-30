@@ -235,7 +235,7 @@ export async function POST(req: NextRequest) {
         [
           auth.customer.userId,
           aiRes.mode === "GEMINI_API" ? "google-gemini-readonly" : "deterministic-explainer",
-          aiRes.mode === "GEMINI_API" ? "gemini-2.5-flash" : "rules-v1",
+          aiRes.mode === "GEMINI_API" ? (aiRes.modelUsed ?? "gemini") : "rules-v1",
           JSON.stringify(aiRes.numericalClaims),
           aiRes.promptHash,
           aiRes.responseHash,

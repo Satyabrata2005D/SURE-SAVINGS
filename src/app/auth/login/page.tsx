@@ -318,6 +318,26 @@ export default function CustomerLoginPage() {
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </form>
+          ) : isProdMode ? (
+            <div className="mt-5 space-y-4">
+              <div className="rounded-2xl border border-amber-300/70 bg-amber-50 px-4 py-3.5 text-xs leading-relaxed text-amber-950">
+                <p className="font-semibold">SMS OTP delivery is not connected yet</p>
+                <p className="mt-1">
+                  This production environment currently verifies accounts via <strong>6-digit Email OTP</strong> (SMTP). Live SMS OTP sign-in requires connecting an SMS gateway (e.g., Twilio, MSG91, or Firebase Phone Auth).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("PASSWORD");
+                  setError(null);
+                }}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#1e1e1c] px-5 text-xs font-semibold text-white shadow-lg transition hover:bg-[#292f21]"
+              >
+                <span>Continue with Phone / Email + Password</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
           ) : (
             <form onSubmit={verifyLoginOtp} className="mt-5 space-y-4">
               <div>

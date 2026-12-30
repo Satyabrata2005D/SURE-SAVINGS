@@ -37,6 +37,7 @@ export interface AIExplanationResponse {
   unsupportedClaimsDetected: boolean;
   requiresUserReview: boolean;
   mode: "GEMINI_API" | "DETERMINISTIC_FALLBACK";
+  modelUsed?: string | null;
   promptHash: string;
   responseHash: string;
 }
@@ -140,6 +141,7 @@ export async function generateSafeFinancialExplanation(params: {
           unsupportedClaimsDetected: false,
           requiresUserReview: false,
           mode: "GEMINI_API",
+          modelUsed: sdkRes.modelUsed,
           promptHash,
           responseHash: sha256Hex(candidateText),
         };

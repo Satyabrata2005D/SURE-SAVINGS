@@ -123,6 +123,7 @@ async function applyMigrations(exec: DbExecutor): Promise<void> {
     "009_kyc_document_vault.sql",
     "010_kyc_pan_and_identity_slots.sql",
     "011_unified_cashflow_and_insights.sql",
+    "012_app_user_set_role_and_grants.sql",
   ];
   for (const file of files) {
     const full = path.join(dir, file);
