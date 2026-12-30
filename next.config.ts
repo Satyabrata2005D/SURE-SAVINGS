@@ -11,6 +11,9 @@ const nextConfig: NextConfig = {
     "nodemailer",
   ],
   transpilePackages: ["three", "@react-three/fiber", "@react-three/drei"],
+  outputFileTracingIncludes: {
+    "/api/**": ["./db/migrations/**/*", "./public/fonts/**/*"],
+  },
   images: {
     unoptimized: true,
   },
